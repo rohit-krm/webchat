@@ -26,7 +26,7 @@
       </div>
       <div>
         <div id="incomingCallerName" class="banner-title">Incoming Call</div>
-        <div id="incomingCallMode" class="banner-sub">End-to-end encrypted</div>
+        <div id="incomingCallMode" class="banner-sub">Encrypted Call</div>
       </div>
     </div>
     <div class="call-banner-btns">
@@ -72,20 +72,20 @@
       </div>
 
       <div class="header-actions" style="position:relative;">
-        <button id="btnVideoCall" class="icon-btn" title="Video Call">
+        <button id="btnVideoCall" class="icon-btn hidden" title="Video Call">
           <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
         </button>
-        <button id="btnAudioCall" class="icon-btn" title="Audio Call">
+        <button id="btnAudioCall" class="icon-btn hidden" title="Audio Call">
           <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
         </button>
         <button id="btnChatMenu" class="icon-btn" title="Menu">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg>
         </button>
         <div id="chatDropdown" class="dropdown hidden">
-          <button id="btnOpenSessions">Sessions &amp; New Device</button>
-          <button id="btnOpenAddDevice">Connect New Device</button>
-          <button id="btnCopyMyIdMenu">Copy My Device ID</button>
-          <button id="btnRenameContact">Rename Session</button>
+          <button id="btnOpenSessions">Sessions</button>
+          <button id="btnOpenAddDevice">Connect Device</button>
+          <button id="btnCopyMyIdMenu">Copy My ID</button>
+          <button id="btnRenameContact">Rename</button>
           <button id="btnCopyMagicInvite">Copy Pair Link</button>
           <button id="btnClearThisChat">Clear Chat</button>
           <button id="btnUnpairContact" style="color:#f87171;">Remove Session</button>
@@ -98,14 +98,14 @@
     <!-- Empty State When No Device Paired Yet -->
     <div id="emptySessionState" class="empty-state hidden">
       <div class="empty-card">
-        <div class="empty-title">1-to-1 Encrypted Chat &amp; Fast Share</div>
+        <div class="empty-title">Connect a Device</div>
         <div class="empty-sub">Your ID: <strong id="emptyMyId">VX-0000</strong></div>
-        <button id="btnEmptyConnect" class="btn-primary" style="margin-top:12px;">Connect Device</button>
+        <button id="btnEmptyConnect" class="btn-primary" style="margin-top:12px;">Connect</button>
       </div>
     </div>
 
-    <!-- Composer Dock -->
-    <div id="composerDock" class="composer-dock">
+    <!-- Composer Dock (Shown only when a session is active) -->
+    <div id="composerDock" class="composer-dock hidden">
       <div class="input-pill">
         <input type="text" id="msgInput" placeholder="Message" autocomplete="off" />
 
@@ -147,7 +147,7 @@
       </div>
       <div id="sessionsList" class="sessions-list"></div>
       <div class="modal-row">
-        <button id="btnModalNewDevice" class="btn-primary">+ New Session</button>
+        <button id="btnModalNewDevice" class="btn-primary">+ Connect</button>
       </div>
     </div>
   </div>
