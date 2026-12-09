@@ -1,10 +1,10 @@
-const DB_NAME = 'VoxaSingleDB_v3';
+const DB_NAME = 'VoksaRoomDB_v4';
 const STORE_MSGS = 'messages';
 const MAX_CACHE_BYTES = 100 * 1024 * 1024; // 100 MB Rolling Cap
-const MAX_LOCAL_FILE_BYTES = 20 * 1024 * 1024; // > 20 MB RAM-only (auto-deleted on browser close)
+const MAX_LOCAL_FILE_BYTES = 20 * 1024 * 1024; // > 20 MB RAM-only (cleared on browser close)
 const RETENTION_MS = 30 * 24 * 60 * 60 * 1000; // 30 Days
 
-const PARTNER_KEY = 'voxa_single_partner_v3';
+const ROOM_KEY = 'voksa_active_room_v4';
 
 function openDb() {
   return new Promise((resolve, reject) => {
@@ -21,27 +21,23 @@ function openDb() {
   });
 }
 
-// Single paired partner { peerId, name, pin }
-export function getPartner() {
+// { roomId, secret, role: 'host'|'joiner' }
+export function getActiveRoom() {
   try {
-    return JSON.parse(localStorage.getItem(PARTNER_KEY) || 'null');
+    return JSON.parse(localStorage.getItem(ROOM_KEY) || 'null');
   } catch (_) {
     return null;
   }
 }
 
-export function savePartner(data) {
-  const prev = getPartner() || {};
-  const next = { ...prev, ...data };
-  localStorage.setItem(PARTNER_KEY, JSON.stringify(next));
-  return next;
+export function saveActiveRoom(room) {
+  localStorage.setItem(ROOM_KEY, JSON.stringify(room));
 }
 
-export function clearPartner() {
-  localStorage.removeItem(PARTNER_KEY);
+export function clearActiveRoom() {
+  localStorage.removeItem(ROOM_KEY);
 }
 
-// Save <= 20MB items to IndexedDB; > 20MB stays in RAM only
 export async function saveMessageRecord(record) {
   const byteSize = record.blob ? record.blob.size : (record.text ? record.text.length * 2 : 128);
   if (record.kind === 'file' && byteSize > MAX_LOCAL_FILE_BYTES) {
