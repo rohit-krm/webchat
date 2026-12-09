@@ -1,4 +1,4 @@
-import { getContacts } from './storage.js';
+import { getContacts, getFocusedPeerId } from './storage.js';
 
 export function showToast(text) {
   const el = document.getElementById('toastBox');
@@ -16,45 +16,35 @@ export function getTickSvg(state) {
   return `<svg class="tick-svg" viewBox="0 0 18 11" fill="none"><path d="M11.5 1L4.8 9.2L1.5 6" stroke="${color}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M16.5 1L9.8 9.2L8.2 7.5" stroke="${color}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 }
 
-export function renderContactList(onlineSet, onOpenChat) {
-  const container = document.getElementById('contactListContainer');
-  const contacts = Object.values(getContacts()).sort((a, b) => (b.lastTs || 0) - (a.lastTs || 0));
+export function renderSessionsModalList(onlineSet, onSelectSession) {
+  const listEl = document.getElementById('sessionsList');
+  const contacts = getContacts();
+  const focusedId = getFocusedPeerId();
+  const items = Object.values(contacts).sort((a, b) => (b.lastTs || 0) - (a.lastTs || 0));
 
-  if (contacts.length === 0) {
-    container.innerHTML = `<div class="empty-home">No paired devices yet.<br>Tap <strong>+</strong> to connect your Laptop or Phone using its Device ID &amp; PIN.</div>`;
+  if (!items.length) {
+    listEl.innerHTML = `<div class="empty-sub" style="padding:12px 4px;">No saved sessions yet.</div>`;
     return;
   }
 
-  container.innerHTML = '';
-  contacts.forEach((c) => {
+  listEl.innerHTML = '';
+  items.forEach((c) => {
     const isOnline = onlineSet.has(c.peerId);
+    const isActive = c.peerId === focusedId;
     const row = document.createElement('div');
-    row.className = 'contact-item';
-    const initial = (c.name || c.peerId).charAt(0).toUpperCase();
-    const timeStr = c.lastTs ? new Date(c.lastTs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
-
+    row.className = `session-row ${isActive ? 'active' : ''}`;
     row.innerHTML = `
-      <div class="avatar">
-        <span>${escapeHtml(initial)}</span>
-        <span class="status-dot ${isOnline ? 'online' : ''}"></span>
+      <div>
+        <div class="session-name">${escapeHtml(c.name || c.peerId)} ${isActive ? '• Active' : ''}</div>
+        <div class="session-id">${escapeHtml(c.peerId)}</div>
       </div>
-      <div class="contact-body">
-        <div class="contact-top">
-          <div class="contact-name">${escapeHtml(c.name || c.peerId)}</div>
-          <div class="contact-time">${timeStr}</div>
-        </div>
-        <div class="contact-bottom">
-          <div class="contact-preview">${escapeHtml(c.lastMsg || c.peerId)}</div>
-          ${c.unread > 0 ? `<span class="unread-badge">${c.unread}</span>` : ''}
-        </div>
-      </div>
+      <span class="session-dot ${isOnline ? 'online' : ''}"></span>
     `;
-    row.onclick = () => onOpenChat(c.peerId);
-    container.appendChild(row);
+    row.onclick = () => onSelectSession(c.peerId);
+    listEl.appendChild(row);
   });
 }
 
-// Copy each photo INDIVIDUALLY at 100% full quality into OS Clipboard History (Win+V / Android Clipboard)
 export async function copyImagesToClipboard(imageRecords) {
   if (!imageRecords.length) return;
   try {
@@ -74,20 +64,15 @@ export async function copyImagesToClipboard(imageRecords) {
       copied++;
 
       if (i < imageRecords.length - 1) {
-        await new Promise((r) => setTimeout(r, 380));
+        await new Promise((r) => setTimeout(r, 350));
       }
     }
-    showToast(
-      copied > 1
-        ? `${copied} full-quality photos copied individually to Clipboard History!`
-        : 'Full-quality photo copied!'
-    );
+    showToast(copied > 1 ? `${copied} photos copied` : 'Photo copied');
   } catch (_) {
-    showToast('Clipboard permission blocked on this browser');
+    showToast('Clipboard blocked');
   }
 }
 
-// Extract real first frame from video blob/url so video thumbnail renders cleanly
 function generateVideoThumbnail(videoUrl, imgElement) {
   const tempVid = document.createElement('video');
   tempVid.src = videoUrl;
@@ -137,6 +122,12 @@ export function appendBubbleToStream(msg, handlers) {
     const card = document.createElement('div');
     card.className = 'square-media-card';
 
+    const progBadge = document.createElement('div');
+    progBadge.id = `prog-${msg.id}`;
+    progBadge.className = 'transfer-badge hidden';
+    progBadge.textContent = '0%';
+    card.appendChild(progBadge);
+
     if (isPhoto) {
       const img = document.createElement('img');
       img.src = url;
@@ -156,7 +147,8 @@ export function appendBubbleToStream(msg, handlers) {
 
     const bottomBar = document.createElement('div');
     bottomBar.className = 'media-bottom-bar';
-    bottomBar.innerHTML = `<span class="media-size-pill">${formatBytes(msg.size)}</span>`;
+    const ramTag = msg.ramOnly ? ' • RAM' : '';
+    bottomBar.innerHTML = `<span class="media-size-pill">${formatBytes(msg.size)}${ramTag}</span>`;
 
     const btnGroup = document.createElement('div');
     btnGroup.className = 'media-quick-btns';
@@ -164,7 +156,7 @@ export function appendBubbleToStream(msg, handlers) {
     if (isPhoto) {
       const copyBtn = document.createElement('button');
       copyBtn.className = 'media-mini-btn';
-      copyBtn.title = 'Copy Full-Quality Photo';
+      copyBtn.title = 'Copy';
       copyBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`;
       copyBtn.onclick = (e) => {
         e.stopPropagation();
@@ -190,13 +182,14 @@ export function appendBubbleToStream(msg, handlers) {
   } else {
     const url = msg.blob ? URL.createObjectURL(msg.blob) : msg.url;
     const ext = (msg.name.split('.').pop() || 'FILE').toUpperCase().slice(0, 4);
+    const ramTag = msg.ramOnly ? ' • RAM (Auto-Clear)' : '';
     const doc = document.createElement('div');
     doc.className = 'doc-card';
     doc.innerHTML = `
       <div class="doc-badge">${escapeHtml(ext)}</div>
       <div class="doc-info">
         <div class="doc-name">${escapeHtml(msg.name)}</div>
-        <div class="doc-size">${formatBytes(msg.size)}</div>
+        <div class="doc-size">${formatBytes(msg.size)}${ramTag}</div>
       </div>
       ${url ? `<a class="dl-link" href="${url}" download="${escapeHtml(msg.name)}" title="Download">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
@@ -248,6 +241,17 @@ export function appendBubbleToStream(msg, handlers) {
   row.appendChild(bubble);
   stream.appendChild(row);
   stream.scrollTop = stream.scrollHeight;
+}
+
+export function setTransferProgressUI(msgId, pct) {
+  const el = document.getElementById(`prog-${msgId}`);
+  if (!el) return;
+  if (pct >= 100) {
+    el.classList.add('hidden');
+  } else {
+    el.classList.remove('hidden');
+    el.textContent = `${pct}%`;
+  }
 }
 
 export function setBubbleTickUI(msgId, state) {
