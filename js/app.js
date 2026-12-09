@@ -1,25 +1,22 @@
 import {
-  getContacts, saveContact, removeContact,
-  getFocusedPeerId, setFocusedPeerId,
-  saveMessageRecord, updateMessageTick, markOutgoingReadForPeer,
-  getMessagesForPeer, clearMessagesForPeer, enforceRetentionAndCap
+  getPartner, savePartner, clearPartner,
+  saveMessageRecord, updateMessageTick, markOutgoingRead,
+  getAllMessages, clearAllMessages, enforceRetentionAndCap
 } from './storage.js';
-import { VoxaRtcEngine, getMyDeviceId } from './crypto-rtc.js';
+import { VoxaSingleRtc, getMyDeviceId } from './crypto-rtc.js';
 import {
-  showToast, renderSessionsModalList, appendBubbleToStream,
-  setBubbleTickUI, setTransferProgressUI, copyImagesToClipboard
+  showToast, appendBubbleToStream, setBubbleTickUI,
+  setTransferProgressUI, formatBytes, copyImagesToClipboard
 } from './ui-chat.js';
 
 const MASTER_ACCESS_CODE = 'voxa2026';
-const UNLOCK_KEY = 'voxa_unlocked_v2';
+const UNLOCK_KEY = 'voxa_unlocked_v3';
 const LARGE_FILE_THRESHOLD = 20 * 1024 * 1024; // > 20 MB stays in RAM only (cleared on browser close)
 
 let rtc = null;
-let activePeerId = null;
-const onlinePeers = new Set();
-const unreadIncomingIds = new Map();
-const ramOnlyMessages = new Map();
-const pendingSendQueue = new Map();
+const unreadIncomingIds = new Set();
+const ramOnlyMessages = [];
+const pendingSendQueue = [];
 
 const selectedRecords = new Map();
 let lightboxCurrentMsg = null;
@@ -28,11 +25,10 @@ let recognition = null, isListening = false, manualStop = false, voiceBuffer = '
 let activeCall = null, incomingCall = null, localStream = null;
 let isMuted = false, isCamOff = false, ringTimer = null, callDurationTimer = null, callSeconds = 0, audioCtx = null;
 
-window.addEventListener('DOMContentLoaded', () => {
+function initApp() {
   const myId = getMyDeviceId();
-  document.getElementById('lblMyDeviceId').textContent = myId;
-  document.getElementById('modalMyId').textContent = myId;
-  document.getElementById('emptyMyId').textContent = myId;
+  const setupIdEl = document.getElementById('setupMyId');
+  if (setupIdEl) setupIdEl.textContent = myId;
 
   enforceRetentionAndCap().catch(() => {});
 
@@ -65,7 +61,13 @@ window.addEventListener('DOMContentLoaded', () => {
   }
 
   bootApp(params);
-});
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', initApp);
+} else {
+  initApp();
+}
 
 function bootApp(params) {
   const addId = (params.get('add') || '').trim().toUpperCase();
@@ -73,27 +75,21 @@ function bootApp(params) {
   const addName = (params.get('name') || '').trim();
 
   if (addId && addPin.length >= 4 && addId !== getMyDeviceId()) {
-    saveContact(addId, { name: addName || addId, pin: addPin, lastTs: Date.now(), unread: 0 });
-    setFocusedPeerId(addId);
+    savePartner({ peerId: addId, name: addName || addId, pin: addPin });
     history.replaceState({}, '', '/');
   }
 
-  rtc = new VoxaRtcEngine({
+  rtc = new VoxaSingleRtc({
     onNetworkState: (st) => {
-      document.getElementById('lblMyNetworkState').textContent = st;
+      const topEl = document.getElementById('lblNetStatusTop');
+      if (topEl) topEl.textContent = `${getMyDeviceId()} • ${st}`;
     },
-    onPeerStatusChanged: async (peerId, isOnline) => {
+    onPartnerStatusChanged: async (isOnline) => {
+      updateChatHeader();
       if (isOnline) {
-        onlinePeers.add(peerId);
-        await flushQueuedForPeer(peerId);
-        if (activePeerId === peerId && document.visibilityState === 'visible') {
-          flushReadReceiptsForActiveChat();
-        }
-      } else {
-        onlinePeers.delete(peerId);
+        await flushQueuedMessages();
+        if (document.visibilityState === 'visible') flushReadReceipts();
       }
-      if (activePeerId === peerId) updateActiveChatHeader();
-      renderSessionsModalList(onlinePeers, switchToSession);
     },
     onIncomingPairRequest: (remoteDevId, decideCb) => {
       const modal = document.getElementById('approvalModal');
@@ -104,90 +100,69 @@ function bootApp(params) {
         modal.classList.add('hidden');
         decideCb(false);
       };
-      document.getElementById('btnAllowPeer').onclick = () => {
+      document.getElementById('btnAllowPeer').onclick = async () => {
         const pin = prompt('Enter shared PIN (4+ chars):');
         if (!pin || pin.length < 4) return showToast('PIN must be 4+ chars');
         modal.classList.add('hidden');
-        saveContact(remoteDevId, { name: remoteDevId, pin: pin.trim(), lastTs: Date.now(), unread: 0 });
-        if (!getFocusedPeerId()) {
-          switchToSession(remoteDevId);
-        }
-        decideCb(true, pin.trim(), remoteDevId);
+        savePartner({ peerId: remoteDevId, name: remoteDevId, pin: pin.trim() });
+        decideCb(true, pin.trim());
+        await showChatScreen();
       };
     },
-    onIncomingText: async (peerId, pkt) => {
-      const msg = { id: pkt.id, peerId, kind: 'text', text: pkt.text, dir: 'in', ts: pkt.ts };
+    onIncomingText: async (pkt) => {
+      const msg = { id: pkt.id, kind: 'text', text: pkt.text, dir: 'in', ts: pkt.ts };
       await saveMessageRecord(msg);
-      const isViewing = (activePeerId === peerId && document.visibilityState === 'visible');
+      appendBubbleToStream(msg, bubbleHandlers);
 
-      saveContact(peerId, {
-        lastMsg: pkt.text,
-        lastTs: pkt.ts,
-        unread: isViewing ? 0 : ((getContacts()[peerId]?.unread || 0) + 1)
-      });
-
-      if (isViewing) {
-        appendBubbleToStream(msg, bubbleHandlers);
-        rtc.sendReadAck(peerId, [pkt.id]);
+      if (document.visibilityState === 'visible') {
+        rtc.sendReadAck([pkt.id]);
       } else {
-        if (!unreadIncomingIds.has(peerId)) unreadIncomingIds.set(peerId, new Set());
-        unreadIncomingIds.get(peerId).add(pkt.id);
-        showToast(`${getContacts()[peerId]?.name || peerId}: ${pkt.text.slice(0, 28)}`);
+        unreadIncomingIds.add(pkt.id);
       }
     },
-    onIncomingFile: async (peerId, pkt) => {
+    onIncomingFile: async (pkt) => {
       const isLargeRamOnly = (pkt.size || 0) > LARGE_FILE_THRESHOLD;
       const msg = {
-        id: pkt.id, peerId, kind: 'file', name: pkt.name, size: pkt.size,
+        id: pkt.id, kind: 'file', name: pkt.name, size: pkt.size,
         mime: pkt.mime, blob: pkt.blob, dir: 'in', ts: pkt.ts, ramOnly: isLargeRamOnly
       };
 
       if (isLargeRamOnly) {
-        if (!ramOnlyMessages.has(peerId)) ramOnlyMessages.set(peerId, []);
-        ramOnlyMessages.get(peerId).push(msg);
+        ramOnlyMessages.push(msg);
       } else {
         await saveMessageRecord(msg);
       }
 
-      const isViewing = (activePeerId === peerId && document.visibilityState === 'visible');
-      saveContact(peerId, {
-        lastMsg: pkt.mime.startsWith('image/') ? 'Photo' : (pkt.mime.startsWith('video/') ? 'Video' : pkt.name),
-        lastTs: pkt.ts,
-        unread: isViewing ? 0 : ((getContacts()[peerId]?.unread || 0) + 1)
-      });
-
-      if (isViewing) {
-        appendBubbleToStream(msg, bubbleHandlers);
-        rtc.sendReadAck(peerId, [pkt.id]);
+      appendBubbleToStream(msg, bubbleHandlers);
+      if (document.visibilityState === 'visible') {
+        rtc.sendReadAck([pkt.id]);
       } else {
-        if (!unreadIncomingIds.has(peerId)) unreadIncomingIds.set(peerId, new Set());
-        unreadIncomingIds.get(peerId).add(pkt.id);
-        showToast(`File from ${getContacts()[peerId]?.name || peerId}`);
+        unreadIncomingIds.add(pkt.id);
       }
     },
-    onMessageDelivered: async (peerId, msgId) => {
+    onMessageDelivered: async (msgId) => {
       await updateMessageTick(msgId, 2);
-      if (activePeerId === peerId) setBubbleTickUI(msgId, 2);
+      setBubbleTickUI(msgId, 2);
     },
-    onMessagesRead: async (peerId, msgIds) => {
-      await markOutgoingReadForPeer(peerId, msgIds);
-      if (activePeerId === peerId && Array.isArray(msgIds)) {
+    onMessagesRead: async (msgIds) => {
+      await markOutgoingRead(msgIds);
+      if (Array.isArray(msgIds)) {
         msgIds.forEach((id) => setBubbleTickUI(id, 3));
       }
     },
-    onPinError: (peerId) => {
-      showToast(`PIN mismatch: ${peerId}`);
+    onPinError: () => {
+      showToast('PIN mismatch');
     },
     onIncomingCall: (callerDevId, callObj) => {
       incomingCall = callObj;
       const wantVideo = callObj.metadata?.video !== false;
-      const name = getContacts()[callerDevId]?.name || callerDevId;
-      document.getElementById('incomingCallerName').textContent = name;
+      const partner = getPartner();
+      document.getElementById('incomingCallerName').textContent = partner?.name || callerDevId;
       document.getElementById('incomingCallMode').textContent = wantVideo ? 'Video Call' : 'Voice Call';
       document.getElementById('incomingCallBanner').style.display = 'flex';
       startRingtone();
     },
-    onCallSignal: (_, action) => {
+    onCallSignal: (action) => {
       if (action === 'end' || action === 'decline') {
         cleanupCallUI(false);
         showToast(action === 'decline' ? 'Declined' : 'Call ended');
@@ -199,77 +174,69 @@ function bootApp(params) {
   setupUIEvents();
   setupVoiceMic();
 
-  const initialPeer = getFocusedPeerId();
-  if (initialPeer) {
-    loadFocusedSession(initialPeer);
+  if (getPartner()) {
+    showChatScreen();
   } else {
-    showEmptySessionState();
+    showConnectScreen();
   }
 }
 
-async function flushQueuedForPeer(peerId) {
-  const dbMsgs = await getMessagesForPeer(peerId);
-  for (const m of dbMsgs) {
-    if (m.dir === 'out' && (m.tick || 1) === 1) {
-      if (m.kind === 'text') await rtc.sendEncryptedText(peerId, m);
-      else if (m.kind === 'file' && m.blob) {
-        await rtc.sendEncryptedFile(peerId, m, (pct) => setTransferProgressUI(m.id, pct));
-      }
-    }
-  }
-  const q = pendingSendQueue.get(peerId) || [];
-  while (q.length > 0) {
-    const item = q.shift();
-    if (item.kind === 'text') await rtc.sendEncryptedText(peerId, item);
-    else if (item.kind === 'file' && item.blob) {
-      await rtc.sendEncryptedFile(peerId, item, (pct) => setTransferProgressUI(item.id, pct));
-    }
-  }
+function showConnectScreen() {
+  document.getElementById('chatScreen').classList.add('hidden');
+  document.getElementById('connectScreen').classList.remove('hidden');
 }
 
-function showEmptySessionState() {
-  activePeerId = null;
-  document.getElementById('chatPeerName').textContent = 'No Session';
-  document.getElementById('chatAvatarLetter').textContent = 'V';
-  document.getElementById('chatOnlineDot').className = 'status-dot';
-  document.getElementById('chatStream').innerHTML = '';
+async function showChatScreen() {
+  const partner = getPartner();
+  if (!partner) {
+    showConnectScreen();
+    return;
+  }
 
-  // Hide composer & call controls until a session is connected/active
-  document.getElementById('composerDock').classList.add('hidden');
-  document.getElementById('btnVideoCall').classList.add('hidden');
-  document.getElementById('btnAudioCall').classList.add('hidden');
-  document.getElementById('emptySessionState').classList.remove('hidden');
-}
-
-async function loadFocusedSession(peerId) {
-  clearAllSelections();
-  activePeerId = peerId;
-  setFocusedPeerId(peerId);
-  saveContact(peerId, { unread: 0 });
-
-  document.getElementById('emptySessionState').classList.add('hidden');
-  document.getElementById('composerDock').classList.remove('hidden');
-  document.getElementById('btnVideoCall').classList.remove('hidden');
-  document.getElementById('btnAudioCall').classList.remove('hidden');
-  updateActiveChatHeader();
+  document.getElementById('connectScreen').classList.add('hidden');
+  document.getElementById('chatScreen').classList.remove('hidden');
+  updateChatHeader();
 
   const stream = document.getElementById('chatStream');
   stream.innerHTML = '';
 
-  const diskMsgs = await getMessagesForPeer(peerId);
-  const memMsgs = ramOnlyMessages.get(peerId) || [];
-  const merged = [...diskMsgs, ...memMsgs].sort((a, b) => a.ts - b.ts);
+  const diskMsgs = await getAllMessages();
+  const merged = [...diskMsgs, ...ramOnlyMessages].sort((a, b) => a.ts - b.ts);
   merged.forEach((m) => appendBubbleToStream(m, bubbleHandlers));
 
-  flushReadReceiptsForActiveChat();
-  rtc.connectToDevice(peerId);
+  flushReadReceipts();
+  rtc.dialPartner();
 }
 
-async function switchToSession(peerId) {
-  document.getElementById('sessionsModal').classList.add('hidden');
-  if (!peerId || peerId === activePeerId) return;
-  stopVoiceMic();
-  await loadFocusedSession(peerId);
+function updateChatHeader() {
+  const partner = getPartner();
+  if (!partner) return;
+  const isOnline = rtc && rtc.isOnline();
+  document.getElementById('chatAvatarLetter').textContent = (partner.name || partner.peerId).charAt(0).toUpperCase();
+  document.getElementById('chatPeerName').textContent = partner.name || partner.peerId;
+  const sub = document.getElementById('chatPeerSub');
+  sub.textContent = isOnline ? 'online' : `${partner.peerId} • offline`;
+  sub.className = isOnline ? 'peer-sub online' : 'peer-sub';
+  document.getElementById('chatOnlineDot').className = isOnline ? 'status-dot online' : 'status-dot';
+}
+
+async function flushQueuedMessages() {
+  const diskMsgs = await getAllMessages();
+  for (const m of diskMsgs) {
+    if (m.dir === 'out' && (m.tick || 1) === 1) {
+      if (m.kind === 'text') await rtc.sendEncryptedText(m);
+      else if (m.kind === 'file' && m.blob) {
+        await rtc.sendEncryptedFile(m, (pct) => setTransferProgressUI(m.id, pct));
+      }
+    }
+  }
+  while (pendingSendQueue.length > 0) {
+    const item = pendingSendQueue.shift();
+    if (item.kind === 'text') await rtc.sendEncryptedText(item);
+    else if (item.kind === 'file' && item.blob) {
+      await rtc.sendEncryptedFile(item, (pct) => setTransferProgressUI(item.id, pct));
+    }
+  }
 }
 
 const bubbleHandlers = {
@@ -347,24 +314,12 @@ function closeMediaLightbox() {
   lightboxCurrentMsg = null;
 }
 
-function flushReadReceiptsForActiveChat() {
-  if (!activePeerId || document.visibilityState !== 'visible') return;
-  const set = unreadIncomingIds.get(activePeerId);
-  if (set && set.size > 0) {
-    rtc.sendReadAck(activePeerId, Array.from(set));
-    set.clear();
+function flushReadReceipts() {
+  if (document.visibilityState !== 'visible') return;
+  if (unreadIncomingIds.size > 0) {
+    rtc.sendReadAck(Array.from(unreadIncomingIds));
+    unreadIncomingIds.clear();
   }
-}
-
-function updateActiveChatHeader() {
-  if (!activePeerId) return;
-  const c = getContacts()[activePeerId];
-  if (!c) { showEmptySessionState(); return; }
-  const isOnline = onlinePeers.has(activePeerId);
-  document.getElementById('chatAvatarLetter').textContent = (c.name || c.peerId).charAt(0).toUpperCase();
-  document.getElementById('chatPeerName').textContent = c.name || c.peerId;
-  const dot = document.getElementById('chatOnlineDot');
-  dot.className = isOnline ? 'status-dot online' : 'status-dot';
 }
 
 function setupUIEvents() {
@@ -372,38 +327,20 @@ function setupUIEvents() {
     navigator.clipboard.writeText(getMyDeviceId());
     showToast(`Copied: ${getMyDeviceId()}`);
   };
-  document.getElementById('chatPeerSub').onclick = copyMyId;
+  document.getElementById('btnCopySetupId').onclick = copyMyId;
   document.getElementById('btnCopyMyIdMenu').onclick = copyMyId;
 
-  const openAdd = () => {
-    document.getElementById('sessionsModal').classList.add('hidden');
-    document.getElementById('addDeviceModal').classList.remove('hidden');
-  };
-  document.getElementById('btnOpenAddDevice').onclick = openAdd;
-  document.getElementById('btnEmptyConnect').onclick = openAdd;
-  document.getElementById('btnModalNewDevice').onclick = openAdd;
-  document.getElementById('btnCancelAddDev').onclick = () => document.getElementById('addDeviceModal').classList.add('hidden');
-
-  document.getElementById('btnSaveAddDev').onclick = async () => {
+  document.getElementById('btnConnectNow').onclick = async () => {
     const name = document.getElementById('inpContactName').value.trim();
     const targetId = document.getElementById('inpTargetDevId').value.trim().toUpperCase();
     const pin = document.getElementById('inpSharedPin').value.trim();
-    if (!targetId || pin.length < 4) return showToast('Enter ID & 4+ char PIN');
-    if (targetId === getMyDeviceId()) return showToast('Same Device ID');
 
-    saveContact(targetId, { name: name || targetId, pin, lastTs: Date.now(), unread: 0 });
-    document.getElementById('inpContactName').value = '';
-    document.getElementById('inpTargetDevId').value = '';
-    document.getElementById('inpSharedPin').value = '';
-    document.getElementById('addDeviceModal').classList.add('hidden');
-    await loadFocusedSession(targetId);
-  };
+    if (!targetId || pin.length < 4) return showToast('Enter Device ID & 4+ char PIN');
+    if (targetId === getMyDeviceId()) return showToast('Cannot pair same ID');
 
-  document.getElementById('btnOpenSessions').onclick = () => {
-    renderSessionsModalList(onlinePeers, switchToSession);
-    document.getElementById('sessionsModal').classList.remove('hidden');
+    savePartner({ peerId: targetId, name: name || targetId, pin });
+    await showChatScreen();
   };
-  document.getElementById('btnCloseSessions').onclick = () => document.getElementById('sessionsModal').classList.add('hidden');
 
   const chatDd = document.getElementById('chatDropdown');
   document.getElementById('btnChatMenu').onclick = (e) => {
@@ -413,43 +350,41 @@ function setupUIEvents() {
   document.body.onclick = () => chatDd.classList.add('hidden');
 
   document.getElementById('btnRenameContact').onclick = () => {
-    if (!activePeerId) return;
-    const cur = getContacts()[activePeerId]?.name || activePeerId;
-    const next = prompt('Rename:', cur);
+    const partner = getPartner();
+    if (!partner) return;
+    const next = prompt('Rename:', partner.name || partner.peerId);
     if (next && next.trim()) {
-      saveContact(activePeerId, { name: next.trim() });
-      updateActiveChatHeader();
+      savePartner({ name: next.trim() });
+      updateChatHeader();
     }
   };
 
   document.getElementById('btnCopyMagicInvite').onclick = () => {
-    if (!activePeerId) return;
-    const c = getContacts()[activePeerId];
-    const url = `${location.origin}/?key=${encodeURIComponent(MASTER_ACCESS_CODE)}&add=${encodeURIComponent(getMyDeviceId())}&pin=${encodeURIComponent(c.pin)}&name=Peer`;
+    const partner = getPartner();
+    if (!partner) return;
+    const url = `${location.origin}/?key=${encodeURIComponent(MASTER_ACCESS_CODE)}&add=${encodeURIComponent(getMyDeviceId())}&pin=${encodeURIComponent(partner.pin)}&name=Peer`;
     navigator.clipboard.writeText(url);
     showToast('Pair link copied');
   };
 
   document.getElementById('btnClearThisChat').onclick = async () => {
-    if (!activePeerId) return;
     clearAllSelections();
-    ramOnlyMessages.delete(activePeerId);
-    await clearMessagesForPeer(activePeerId);
+    ramOnlyMessages.length = 0;
+    await clearAllMessages();
     document.getElementById('chatStream').innerHTML = '';
     showToast('Chat cleared');
   };
 
   document.getElementById('btnUnpairContact').onclick = async () => {
-    if (!activePeerId) return;
-    const target = activePeerId;
     clearAllSelections();
-    ramOnlyMessages.delete(target);
-    await clearMessagesForPeer(target);
-    removeContact(target);
-    const nextPeer = getFocusedPeerId();
-    if (nextPeer) await loadFocusedSession(nextPeer);
-    else showEmptySessionState();
-    showToast('Session removed');
+    stopVoiceMic();
+    rtc.disconnectPartner();
+    ramOnlyMessages.length = 0;
+    pendingSendQueue.length = 0;
+    await clearAllMessages();
+    clearPartner();
+    showConnectScreen();
+    showToast('Disconnected');
   };
 
   document.getElementById('btnCancelCopy').onclick = clearAllSelections;
@@ -528,13 +463,13 @@ function setupUIEvents() {
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') stopVoiceMic();
-    else if (document.visibilityState === 'visible') flushReadReceiptsForActiveChat();
+    else if (document.visibilityState === 'visible') flushReadReceipts();
   });
 }
 
 async function sendTextMessage(keepKeyboardOpen = true) {
   stopVoiceMic();
-  if (!activePeerId) return showToast('Connect a device first');
+  if (!getPartner()) return;
   const inp = document.getElementById('msgInput');
   const text = inp.value.trim();
   if (!text) return;
@@ -546,57 +481,43 @@ async function sendTextMessage(keepKeyboardOpen = true) {
 
   const msg = {
     id: `m-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    peerId: activePeerId, kind: 'text', text, dir: 'out', ts: Date.now(), tick: 1
+    kind: 'text', text, dir: 'out', ts: Date.now(), tick: 1
   };
 
   await saveMessageRecord(msg);
-  saveContact(activePeerId, { lastMsg: text, lastTs: msg.ts });
   appendBubbleToStream(msg, bubbleHandlers);
 
-  const sent = await rtc.sendEncryptedText(activePeerId, msg);
-  if (!sent) {
-    if (!pendingSendQueue.has(activePeerId)) pendingSendQueue.set(activePeerId, []);
-    pendingSendQueue.get(activePeerId).push(msg);
-  }
+  const sent = await rtc.sendEncryptedText(msg);
+  if (!sent) pendingSendQueue.push(msg);
 }
 
 async function sendFileMessage(file) {
-  if (!activePeerId) return showToast('Connect a device first');
+  if (!getPartner()) return;
   const mime = file.type || 'application/octet-stream';
   const isLargeRamOnly = file.size > LARGE_FILE_THRESHOLD;
 
   const msg = {
     id: `f-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    peerId: activePeerId, kind: 'file', name: file.name, size: file.size,
+    kind: 'file', name: file.name, size: file.size,
     mime, blob: file, dir: 'out', ts: Date.now(), tick: 1, ramOnly: isLargeRamOnly
   };
 
   if (isLargeRamOnly) {
-    if (!ramOnlyMessages.has(activePeerId)) ramOnlyMessages.set(activePeerId, []);
-    ramOnlyMessages.get(peerIdOrActive()).push(msg);
+    ramOnlyMessages.push(msg);
   } else {
     await saveMessageRecord(msg);
   }
 
-  saveContact(activePeerId, {
-    lastMsg: mime.startsWith('image/') ? 'Photo' : (mime.startsWith('video/') ? 'Video' : file.name),
-    lastTs: msg.ts
-  });
   appendBubbleToStream(msg, bubbleHandlers);
 
-  const sent = await rtc.sendEncryptedFile(activePeerId, msg, (pct) => {
+  const sent = await rtc.sendEncryptedFile(msg, (pct) => {
     setTransferProgressUI(msg.id, pct);
   });
 
   if (!sent) {
-    if (!pendingSendQueue.has(activePeerId)) pendingSendQueue.set(activePeerId, []);
-    pendingSendQueue.get(activePeerId).push(msg);
+    pendingSendQueue.push(msg);
     showToast('Queued until online');
   }
-}
-
-function peerIdOrActive() {
-  return activePeerId;
 }
 
 function updateFabIcon() {
@@ -723,7 +644,7 @@ function startCallTimer() {
 }
 
 async function initiateCall(withVideo) {
-  if (!activePeerId || !rtc.isPeerOnline(activePeerId)) return showToast('Device offline');
+  if (!rtc.isOnline()) return showToast('Device offline');
   try {
     localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: withVideo });
   } catch (_) {
@@ -733,7 +654,7 @@ async function initiateCall(withVideo) {
     } else return showToast('Mic permission required');
   }
   openCallOverlay(withVideo, 'Ringing...');
-  const call = rtc.startMediaCall(activePeerId, localStream, withVideo);
+  const call = rtc.startMediaCall(localStream, withVideo);
   if (call) bindCallStream(call);
 }
 
@@ -741,10 +662,6 @@ async function acceptCall() {
   stopRingtone();
   document.getElementById('incomingCallBanner').style.display = 'none';
   if (!incomingCall) return;
-  const callerId = incomingCall.metadata?.devId;
-  if (callerId && callerId !== activePeerId && getContacts()[callerId]) {
-    await loadFocusedSession(callerId);
-  }
   const wantVideo = incomingCall.metadata?.video !== false;
   try {
     localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: wantVideo });
@@ -761,15 +678,15 @@ function declineCall() {
   stopRingtone();
   document.getElementById('incomingCallBanner').style.display = 'none';
   if (incomingCall) {
-    const callerId = incomingCall.metadata?.devId;
-    if (callerId) rtc.sendCallControl(callerId, 'decline');
+    rtc.sendCallControl('decline');
     try { incomingCall.close(); } catch (_) {}
     incomingCall = null;
   }
 }
 
 function openCallOverlay(withVideo, label) {
-  document.getElementById('callPeerLabel').textContent = getContacts()[activePeerId]?.name || 'Call';
+  const partner = getPartner();
+  document.getElementById('callPeerLabel').textContent = partner?.name || 'Call';
   document.getElementById('callTimerLabel').textContent = label;
   document.getElementById('localVideo').srcObject = localStream;
   document.getElementById('localVideo').style.display = withVideo ? 'block' : 'none';
@@ -792,7 +709,7 @@ function bindCallStream(call) {
 function cleanupCallUI(notifyRemote) {
   stopRingtone();
   clearInterval(callDurationTimer);
-  if (notifyRemote && activePeerId) rtc.sendCallControl(activePeerId, 'end');
+  if (notifyRemote) rtc.sendCallControl('end');
   if (activeCall) { try { activeCall.close(); } catch (_) {} activeCall = null; }
   if (localStream) { localStream.getTracks().forEach((t) => t.stop()); localStream = null; }
   isMuted = false;
