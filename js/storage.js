@@ -1,10 +1,10 @@
-const DB_NAME = 'VoksaRoomDB_v4';
+const DB_NAME = 'VoksaQrDb_v5';
 const STORE_MSGS = 'messages';
 const MAX_CACHE_BYTES = 100 * 1024 * 1024; // 100 MB Rolling Cap
-const MAX_LOCAL_FILE_BYTES = 20 * 1024 * 1024; // > 20 MB RAM-only (cleared on browser close)
+const MAX_LOCAL_FILE_BYTES = 20 * 1024 * 1024; // > 20 MB RAM-only (auto-deleted on browser close)
 const RETENTION_MS = 30 * 24 * 60 * 60 * 1000; // 30 Days
 
-const ROOM_KEY = 'voksa_active_room_v4';
+const ROOM_KEY = 'voksa_qr_room_v5';
 
 function openDb() {
   return new Promise((resolve, reject) => {
@@ -21,8 +21,8 @@ function openDb() {
   });
 }
 
-// { roomId, secret, role: 'host'|'joiner' }
-export function getActiveRoom() {
+// Persistent 1-to-1 QR pairing { roomId, secret, role: 'host' | 'joiner' }
+export function getSavedRoom() {
   try {
     return JSON.parse(localStorage.getItem(ROOM_KEY) || 'null');
   } catch (_) {
@@ -30,11 +30,11 @@ export function getActiveRoom() {
   }
 }
 
-export function saveActiveRoom(room) {
+export function saveRoom(room) {
   localStorage.setItem(ROOM_KEY, JSON.stringify(room));
 }
 
-export function clearActiveRoom() {
+export function clearRoom() {
   localStorage.removeItem(ROOM_KEY);
 }
 
