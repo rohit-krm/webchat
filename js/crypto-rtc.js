@@ -1,13 +1,13 @@
-import { getActiveRoom } from './storage.js';
+import { getSavedRoom } from './storage.js';
 
-const CLIENT_KEY = 'voksa_client_id_v4';
+const DEV_ID_KEY = 'voksa_dev_id_v5';
 const CHUNK_SIZE = 64 * 1024;
 
-export function getMyClientId() {
-  let id = sessionStorage.getItem(CLIENT_KEY);
+function getMyDeviceId() {
+  let id = localStorage.getItem(DEV_ID_KEY);
   if (!id) {
-    id = 'C-' + Math.random().toString(36).substring(2, 9).toUpperCase();
-    sessionStorage.setItem(CLIENT_KEY, id);
+    id = 'D-' + Math.random().toString(36).substring(2, 10).toUpperCase();
+    localStorage.setItem(DEV_ID_KEY, id);
   }
   return id;
 }
@@ -16,7 +16,7 @@ async function deriveRoomKey(roomId, secret) {
   const enc = new TextEncoder();
   const base = await crypto.subtle.importKey('raw', enc.encode(secret), 'PBKDF2', false, ['deriveKey']);
   return crypto.subtle.deriveKey(
-    { name: 'PBKDF2', salt: enc.encode('voksa-room-' + roomId), iterations: 60000, hash: 'SHA-256' },
+    { name: 'PBKDF2', salt: enc.encode('voksa-qr-' + roomId), iterations: 60000, hash: 'SHA-256' },
     base,
     { name: 'AES-GCM', length: 256 },
     false,
@@ -34,13 +34,13 @@ async function decryptPayload(key, ivArr, cipherBuf) {
   return crypto.subtle.decrypt({ name: 'AES-GCM', iv: new Uint8Array(ivArr) }, key, cipherBuf);
 }
 
-export class VoksaRoomRtc {
+export class VoksaQrRtc {
   constructor(callbacks) {
-    this.myClientId = getMyClientId();
+    this.myDevId = getMyDeviceId();
     this.cb = callbacks;
     this.peer = null;
     this.conn = null;
-    this.lockedPartnerClientId = null; // Strictly max 2 people in room: self + 1 partner
+    this.pairedDevId = null; // Strictly 1-to-1: 2 devices maximum (self + 1 paired device)
     this.incomingBuffers = new Map();
     this.reconnectTimer = null;
   }
@@ -54,7 +54,7 @@ export class VoksaRoomRtc {
     window.addEventListener('focus', () => this.wakeAndHeal());
     window.addEventListener('online', () => this.wakeAndHeal());
 
-    this.reconnectTimer = setInterval(() => this.ensureRoomLink(), 2000);
+    this.reconnectTimer = setInterval(() => this.syncConnection(), 2000);
   }
 
   wakeAndHeal() {
@@ -65,18 +65,18 @@ export class VoksaRoomRtc {
     if (this.peer.disconnected) {
       try { this.peer.reconnect(); } catch (_) {}
     }
-    this.ensureRoomLink();
+    this.syncConnection();
   }
 
   _createPeer() {
     if (this.peer) { try { this.peer.destroy(); } catch (_) {} }
     this.conn = null;
-    this.lockedPartnerClientId = null;
+    this.pairedDevId = null;
 
-    const room = getActiveRoom();
+    const room = getSavedRoom();
     const regId = (room && room.role === 'host')
-      ? `voksa-host-${room.roomId}`
-      : `voksa-peer-${this.myClientId}`;
+      ? `voksa-h-${room.roomId}`
+      : `voksa-j-${this.myDevId}`;
 
     this.cb.onNetworkState('Connecting...');
     this.peer = new Peer(regId, {
@@ -91,21 +91,21 @@ export class VoksaRoomRtc {
 
     this.peer.on('open', () => {
       this.cb.onNetworkState('Ready');
-      this.ensureRoomLink();
+      this.syncConnection();
     });
 
     this.peer.on('connection', (incomingConn) => {
-      const roomNow = getActiveRoom();
-      const senderClientId = incomingConn.metadata?.clientId;
+      const roomNow = getSavedRoom();
+      const senderDevId = incomingConn.metadata?.devId;
       const reqRoomId = incomingConn.metadata?.roomId;
 
-      if (!roomNow || reqRoomId !== roomNow.roomId || !senderClientId || senderClientId === this.myClientId) {
+      if (!roomNow || reqRoomId !== roomNow.roomId || !senderDevId || senderDevId === this.myDevId) {
         incomingConn.close();
         return;
       }
 
-      // Strict 2-person room rule: if already paired with 1 partner, reject any other device
-      if (this.lockedPartnerClientId && this.lockedPartnerClientId !== senderClientId) {
+      // Enforce 2-person room limit: reject any 3rd device
+      if (this.pairedDevId && this.pairedDevId !== senderDevId) {
         incomingConn.close();
         return;
       }
@@ -115,15 +115,6 @@ export class VoksaRoomRtc {
       }
 
       this._bindConnection(incomingConn, roomNow);
-    });
-
-    this.peer.on('call', (mediaCall) => {
-      const callerClientId = mediaCall.metadata?.clientId;
-      if (!this.lockedPartnerClientId || callerClientId !== this.lockedPartnerClientId) {
-        mediaCall.close();
-        return;
-      }
-      this.cb.onIncomingCall(mediaCall);
     });
 
     this.peer.on('disconnected', () => {
@@ -136,41 +127,40 @@ export class VoksaRoomRtc {
     });
   }
 
-  ensureRoomLink() {
+  syncConnection() {
     if (!this.peer || this.peer.disconnected || this.peer.destroyed) return;
-    const room = getActiveRoom();
+    const room = getSavedRoom();
     if (!room || !room.roomId) return;
     if (this.conn && this.conn.open) return;
 
     if (room.role === 'joiner') {
       try {
-        const c = this.peer.connect(`voksa-host-${room.roomId}`, {
+        const c = this.peer.connect(`voksa-h-${room.roomId}`, {
           reliable: true,
-          metadata: { clientId: this.myClientId, roomId: room.roomId }
+          metadata: { devId: this.myDevId, roomId: room.roomId }
         });
         this._bindConnection(c, room);
       } catch (_) {}
     }
   }
 
-  resetPeerForRoom() {
+  rebuildForRoom() {
     this._createPeer();
   }
 
   async _bindConnection(c, room) {
     c.on('open', async () => {
-      const key = await deriveRoomKey(room.roomId, room.secret);
-      const token = await encryptPayload(key, new TextEncoder().encode(`ROOM:${room.roomId}:${this.myClientId}`));
-      c.send({ type: 'room_auth', clientId: this.myClientId, iv: token.iv, data: token.data });
+      const r = getSavedRoom();
+      if (!r || r.roomId !== room.roomId) { c.close(); return; }
+      const key = await deriveRoomKey(r.roomId, r.secret);
+      const token = await encryptPayload(key, new TextEncoder().encode(`AUTH:${r.roomId}:${this.myDevId}`));
+      c.send({ type: 'room_auth', devId: this.myDevId, iv: token.iv, data: token.data });
     });
 
     c.on('data', async (pkt) => {
-      const currentRoom = getActiveRoom();
-      if (!currentRoom || currentRoom.roomId !== room.roomId) {
-        c.close();
-        return;
-      }
-      const key = await deriveRoomKey(currentRoom.roomId, currentRoom.secret);
+      const r = getSavedRoom();
+      if (!r || r.roomId !== room.roomId) { c.close(); return; }
+      const key = await deriveRoomKey(r.roomId, r.secret);
 
       if (pkt.type === 'ack_delivered') {
         this.cb.onMessageDelivered(pkt.msgId);
@@ -180,45 +170,38 @@ export class VoksaRoomRtc {
         this.cb.onMessagesRead(pkt.msgIds);
         return;
       }
-      if (pkt.type === 'call_ctrl') {
-        this.cb.onCallSignal(pkt.action);
-        return;
-      }
 
       try {
         if (pkt.type === 'room_auth') {
           const plain = await decryptPayload(key, pkt.iv, pkt.data);
-          const text = new TextDecoder().decode(plain);
-          const expectedPrefix = `ROOM:${currentRoom.roomId}:`;
-          if (!text.startsWith(expectedPrefix)) {
-            c.close();
-            return;
-          }
-          const peerClientId = text.slice(expectedPrefix.length);
+          const str = new TextDecoder().decode(plain);
+          const prefix = `AUTH:${r.roomId}:`;
+          if (!str.startsWith(prefix)) { c.close(); return; }
+          const remoteId = str.slice(prefix.length);
 
-          if (this.lockedPartnerClientId && this.lockedPartnerClientId !== peerClientId) {
+          if (this.pairedDevId && this.pairedDevId !== remoteId) {
             c.close();
             return;
           }
 
-          this.lockedPartnerClientId = peerClientId;
+          this.pairedDevId = remoteId;
           this.conn = c;
-          this.cb.onPartnerStatusChanged(true);
+          this.cb.onPeerStatusChanged(true);
 
           if (!pkt.isAck) {
-            const reply = await encryptPayload(key, new TextEncoder().encode(`ROOM:${currentRoom.roomId}:${this.myClientId}`));
-            c.send({ type: 'room_auth', clientId: this.myClientId, iv: reply.iv, data: reply.data, isAck: true });
+            const reply = await encryptPayload(key, new TextEncoder().encode(`AUTH:${r.roomId}:${this.myDevId}`));
+            c.send({ type: 'room_auth', devId: this.myDevId, iv: reply.iv, data: reply.data, isAck: true });
           }
           return;
         }
 
-        if (!this.lockedPartnerClientId || pkt.type === undefined) return;
+        if (!this.pairedDevId) return;
 
         if (pkt.type === 'text') {
           const plain = await decryptPayload(key, pkt.iv, pkt.data);
-          const msgText = new TextDecoder().decode(plain);
+          const text = new TextDecoder().decode(plain);
           c.send({ type: 'ack_delivered', msgId: pkt.id });
-          this.cb.onIncomingText({ id: pkt.id, text: msgText, ts: pkt.ts });
+          this.cb.onIncomingText({ id: pkt.id, text, ts: pkt.ts });
         }
 
         if (pkt.type === 'file_start') {
@@ -255,19 +238,19 @@ export class VoksaRoomRtc {
     c.on('close', () => {
       if (this.conn === c) {
         this.conn = null;
-        this.lockedPartnerClientId = null;
-        this.cb.onPartnerStatusChanged(false);
+        this.pairedDevId = null;
+        this.cb.onPeerStatusChanged(false);
       }
     });
   }
 
-  isPartnerConnected() {
-    return !!(this.conn && this.conn.open && this.lockedPartnerClientId);
+  isPeerOnline() {
+    return !!(this.conn && this.conn.open && this.pairedDevId);
   }
 
   async sendEncryptedText(msgObj) {
-    if (!this.isPartnerConnected()) return false;
-    const room = getActiveRoom();
+    if (!this.isPeerOnline()) return false;
+    const room = getSavedRoom();
     const key = await deriveRoomKey(room.roomId, room.secret);
     const enc = await encryptPayload(key, new TextEncoder().encode(msgObj.text));
     this.conn.send({ type: 'text', id: msgObj.id, ts: msgObj.ts, iv: enc.iv, data: enc.data });
@@ -275,8 +258,8 @@ export class VoksaRoomRtc {
   }
 
   async sendEncryptedFile(fileObj, onProgress) {
-    if (!this.isPartnerConnected()) return false;
-    const room = getActiveRoom();
+    if (!this.isPeerOnline()) return false;
+    const room = getSavedRoom();
     const key = await deriveRoomKey(room.roomId, room.secret);
 
     const buffer = await fileObj.blob.arrayBuffer();
@@ -295,7 +278,7 @@ export class VoksaRoomRtc {
     });
 
     for (let i = 0; i < totalChunks; i++) {
-      if (!this.isPartnerConnected()) return false;
+      if (!this.isPeerOnline()) return false;
 
       if (dc && dc.bufferedAmount > 1024 * 1024) {
         await new Promise((resolve) => {
@@ -322,23 +305,7 @@ export class VoksaRoomRtc {
   }
 
   sendReadAck(msgIds) {
-    if (!this.isPartnerConnected() || !msgIds.length) return;
+    if (!this.isPeerOnline() || !msgIds.length) return;
     this.conn.send({ type: 'ack_read', msgIds });
-  }
-
-  sendCallControl(action) {
-    if (!this.isPartnerConnected()) return;
-    this.conn.send({ type: 'call_ctrl', action });
-  }
-
-  startMediaCall(stream, withVideo) {
-    const room = getActiveRoom();
-    if (!this.isPartnerConnected() || !room) return null;
-    const targetId = room.role === 'host'
-      ? `voksa-peer-${this.lockedPartnerClientId}`
-      : `voksa-host-${room.roomId}`;
-    return this.peer.call(targetId, stream, {
-      metadata: { clientId: this.myClientId, video: withVideo }
-    });
   }
 }
