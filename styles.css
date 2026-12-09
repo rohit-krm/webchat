@@ -31,7 +31,7 @@ body { display: flex; justify-content: center; }
 
 .screen-view { display: flex; flex-direction: column; height: 100%; width: 100%; min-height: 0; }
 
-/* QR Create & Scan Screen */
+/* QR View */
 .qr-center { flex: 1; display: grid; place-items: center; padding: 16px; overflow-y: auto; }
 .qr-card {
   background: var(--bg-header); width: 100%; max-width: 340px; border-radius: 18px;
@@ -39,7 +39,7 @@ body { display: flex; justify-content: center; }
 }
 .qr-actions-top { display: flex; gap: 10px; }
 .qr-box-wrap { margin-top: 18px; display: flex; flex-direction: column; align-items: center; gap: 12px; }
-.qr-canvas-box { background: #ffffff; padding: 12px; border-radius: 14px; }
+.qr-canvas-box { background: #ffffff; padding: 12px; border-radius: 14px; display: inline-block; }
 .qr-link-row { display: flex; gap: 8px; }
 .mini-pill-btn {
   background: #111b21; color: var(--text-main); border: 1px solid rgba(255,255,255,0.12);
@@ -49,7 +49,7 @@ body { display: flex; justify-content: center; }
 .scanner-wrap { margin-top: 16px; }
 #qrVideo { width: 100%; max-height: 260px; border-radius: 12px; background: #000; object-fit: cover; }
 
-/* Top Header */
+/* Header */
 .top-bar {
   background: var(--bg-header); height: 58px; flex-shrink: 0; padding: 0 10px 0 14px;
   display: flex; align-items: center; justify-content: space-between;
@@ -81,7 +81,7 @@ body { display: flex; justify-content: center; }
 
 .dropdown {
   position: absolute; top: 44px; right: 4px; background: #233138; border-radius: 12px;
-  padding: 6px 0; min-width: 150px; box-shadow: 0 8px 24px rgba(0,0,0,0.55); z-index: 40;
+  padding: 6px 0; min-width: 145px; box-shadow: 0 8px 24px rgba(0,0,0,0.55); z-index: 40;
   border: 1px solid rgba(255,255,255,0.06);
 }
 .dropdown button {
@@ -90,7 +90,7 @@ body { display: flex; justify-content: center; }
 }
 .dropdown button:hover { background: rgba(255,255,255,0.06); }
 
-/* Multi-Select Action Bar */
+/* Multi-Select Bar */
 .copy-bar {
   position: absolute; top: 0; left: 0; right: 0; height: 58px; background: var(--bg-header);
   display: flex; align-items: center; justify-content: space-between; padding: 0 14px; z-index: 35;
@@ -241,7 +241,14 @@ body { display: flex; justify-content: center; }
 .modal-backdrop { position: absolute; inset: 0; background: rgba(6,11,16,0.92); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 60; }
 .modal-box { background: var(--bg-header); width: 100%; max-width: 350px; border-radius: 18px; padding: 20px; border: 1px solid rgba(255,255,255,0.08); }
 .modal-box h2 { font-size: 17px; }
+.corner-close-btn {
+  position: absolute; top: 12px; right: 12px; width: 30px; height: 30px; border-radius: 50%;
+  border: none; background: rgba(255,255,255,0.1); color: var(--text-main);
+  font-size: 14px; font-weight: 700; cursor: pointer;
+}
+.corner-close-btn:hover { background: rgba(239,68,68,0.25); color: #fca5a5; }
 .inp { width: 100%; background: #111b21; border: 1px solid rgba(255,255,255,0.12); color: var(--text-main); padding: 10px 12px; border-radius: 10px; font-size: 14px; outline: none; }
+.modal-row { display: flex; gap: 10px; margin-top: 14px; }
 .btn-primary, .btn-sec, .btn-danger { flex: 1; padding: 11px; border-radius: 11px; border: none; font-weight: 700; font-size: 14px; cursor: pointer; }
 .btn-primary { background: var(--emerald); color: #041812; }
 .btn-sec { background: #2a3942; color: var(--text-main); }
