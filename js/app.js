@@ -1,35 +1,32 @@
 import {
-  getPartner, savePartner, clearPartner,
+  getSavedRoom, saveRoom, clearRoom,
   saveMessageRecord, updateMessageTick, markOutgoingRead,
   getAllMessages, clearAllMessages, enforceRetentionAndCap
 } from './storage.js';
-import { VoxaSingleRtc, getMyDeviceId } from './crypto-rtc.js';
+import { VoksaQrRtc } from './crypto-rtc.js';
 import {
   showToast, appendBubbleToStream, setBubbleTickUI,
   setTransferProgressUI, formatBytes, copyImagesToClipboard
 } from './ui-chat.js';
 
-const MASTER_ACCESS_CODE = 'voxa2026';
-const UNLOCK_KEY = 'voxa_unlocked_v3';
-const LARGE_FILE_THRESHOLD = 20 * 1024 * 1024; // > 20 MB stays in RAM only (cleared on browser close)
+const MASTER_ACCESS_CODE = 'Voksa2026';
+const UNLOCK_KEY = 'voksa_unlocked_v5';
+const LARGE_FILE_THRESHOLD = 20 * 1024 * 1024; // > 20 MB stays in RAM only (auto-cleared on browser close)
 
 let rtc = null;
+let currentShareUrl = '';
+let scanStream = null;
+let scanRafId = null;
+
 const unreadIncomingIds = new Set();
-const ramOnlyMessages = [];
-const pendingSendQueue = [];
+const ramOnlyMessages = []; // Cleared automatically when tab/browser closes
 
 const selectedRecords = new Map();
 let lightboxCurrentMsg = null;
 
 let recognition = null, isListening = false, manualStop = false, voiceBuffer = '';
-let activeCall = null, incomingCall = null, localStream = null;
-let isMuted = false, isCamOff = false, ringTimer = null, callDurationTimer = null, callSeconds = 0, audioCtx = null;
 
 function initApp() {
-  const myId = getMyDeviceId();
-  const setupIdEl = document.getElementById('setupMyId');
-  if (setupIdEl) setupIdEl.textContent = myId;
-
   enforceRetentionAndCap().catch(() => {});
 
   if ('serviceWorker' in navigator) {
@@ -70,55 +67,34 @@ if (document.readyState === 'loading') {
 }
 
 function bootApp(params) {
-  const addId = (params.get('add') || '').trim().toUpperCase();
-  const addPin = (params.get('pin') || '').trim();
-  const addName = (params.get('name') || '').trim();
+  const joinRoomId = (params.get('room') || '').trim();
+  const joinSecret = (params.get('s') || '').trim();
 
-  if (addId && addPin.length >= 4 && addId !== getMyDeviceId()) {
-    savePartner({ peerId: addId, name: addName || addId, pin: addPin });
+  if (joinRoomId && joinSecret) {
+    saveRoom({ roomId: joinRoomId, secret: joinSecret, role: 'joiner' });
     history.replaceState({}, '', '/');
   }
 
-  rtc = new VoxaSingleRtc({
+  rtc = new VoksaQrRtc({
     onNetworkState: (st) => {
-      const topEl = document.getElementById('lblNetStatusTop');
-      if (topEl) topEl.textContent = `${getMyDeviceId()} • ${st}`;
+      const top = document.getElementById('lblNetStatusTop');
+      if (top) top.textContent = st;
     },
-    onPartnerStatusChanged: async (isOnline) => {
-      updateChatHeader();
+    onPeerStatusChanged: async (isOnline) => {
+      updateRoomHeader();
       if (isOnline) {
-        await flushQueuedMessages();
+        stopScanner();
+        await showChatScreen();
         if (document.visibilityState === 'visible') flushReadReceipts();
       }
-    },
-    onIncomingPairRequest: (remoteDevId, decideCb) => {
-      const modal = document.getElementById('approvalModal');
-      document.getElementById('approvalMessage').textContent = `Device [${remoteDevId}] wants to connect.`;
-      modal.classList.remove('hidden');
-
-      document.getElementById('btnBlockPeer').onclick = () => {
-        modal.classList.add('hidden');
-        decideCb(false);
-      };
-      document.getElementById('btnAllowPeer').onclick = async () => {
-        const pin = prompt('Enter shared PIN (4+ chars):');
-        if (!pin || pin.length < 4) return showToast('PIN must be 4+ chars');
-        modal.classList.add('hidden');
-        savePartner({ peerId: remoteDevId, name: remoteDevId, pin: pin.trim() });
-        decideCb(true, pin.trim());
-        await showChatScreen();
-      };
     },
     onIncomingText: async (pkt) => {
       const msg = { id: pkt.id, kind: 'text', text: pkt.text, dir: 'in', ts: pkt.ts };
       await saveMessageRecord(msg);
       appendBubbleToStream(msg, bubbleHandlers);
 
-      if (document.visibilityState === 'visible') {
-        rtc.sendReadAck([pkt.id]);
-      } else {
-        unreadIncomingIds.add(pkt.id);
-      }
+      if (document.visibilityState === 'visible') rtc.sendReadAck([pkt.id]);
+      else unreadIncomingIds.add(pkt.id);
     },
     onIncomingFile: async (pkt) => {
       const isLargeRamOnly = (pkt.size || 0) > LARGE_FILE_THRESHOLD;
@@ -127,18 +103,12 @@ function bootApp(params) {
         mime: pkt.mime, blob: pkt.blob, dir: 'in', ts: pkt.ts, ramOnly: isLargeRamOnly
       };
 
-      if (isLargeRamOnly) {
-        ramOnlyMessages.push(msg);
-      } else {
-        await saveMessageRecord(msg);
-      }
+      if (isLargeRamOnly) ramOnlyMessages.push(msg);
+      else await saveMessageRecord(msg);
 
       appendBubbleToStream(msg, bubbleHandlers);
-      if (document.visibilityState === 'visible') {
-        rtc.sendReadAck([pkt.id]);
-      } else {
-        unreadIncomingIds.add(pkt.id);
-      }
+      if (document.visibilityState === 'visible') rtc.sendReadAck([pkt.id]);
+      else unreadIncomingIds.add(pkt.id);
     },
     onMessageDelivered: async (msgId) => {
       await updateMessageTick(msgId, 2);
@@ -146,27 +116,7 @@ function bootApp(params) {
     },
     onMessagesRead: async (msgIds) => {
       await markOutgoingRead(msgIds);
-      if (Array.isArray(msgIds)) {
-        msgIds.forEach((id) => setBubbleTickUI(id, 3));
-      }
-    },
-    onPinError: () => {
-      showToast('PIN mismatch');
-    },
-    onIncomingCall: (callerDevId, callObj) => {
-      incomingCall = callObj;
-      const wantVideo = callObj.metadata?.video !== false;
-      const partner = getPartner();
-      document.getElementById('incomingCallerName').textContent = partner?.name || callerDevId;
-      document.getElementById('incomingCallMode').textContent = wantVideo ? 'Video Call' : 'Voice Call';
-      document.getElementById('incomingCallBanner').style.display = 'flex';
-      startRingtone();
-    },
-    onCallSignal: (action) => {
-      if (action === 'end' || action === 'decline') {
-        cleanupCallUI(false);
-        showToast(action === 'decline' ? 'Declined' : 'Call ended');
-      }
+      if (Array.isArray(msgIds)) msgIds.forEach((id) => setBubbleTickUI(id, 3));
     }
   });
 
@@ -174,28 +124,29 @@ function bootApp(params) {
   setupUIEvents();
   setupVoiceMic();
 
-  if (getPartner()) {
+  const savedRoom = getSavedRoom();
+  if (savedRoom) {
     showChatScreen();
   } else {
-    showConnectScreen();
+    showQrScreen();
   }
 }
 
-function showConnectScreen() {
+function showQrScreen() {
   document.getElementById('chatScreen').classList.add('hidden');
-  document.getElementById('connectScreen').classList.remove('hidden');
+  document.getElementById('qrScreen').classList.remove('hidden');
 }
 
 async function showChatScreen() {
-  const partner = getPartner();
-  if (!partner) {
-    showConnectScreen();
+  const room = getSavedRoom();
+  if (!room) {
+    showQrScreen();
     return;
   }
-
-  document.getElementById('connectScreen').classList.add('hidden');
+  stopScanner();
+  document.getElementById('qrScreen').classList.add('hidden');
   document.getElementById('chatScreen').classList.remove('hidden');
-  updateChatHeader();
+  updateRoomHeader();
 
   const stream = document.getElementById('chatStream');
   stream.innerHTML = '';
@@ -205,37 +156,106 @@ async function showChatScreen() {
   merged.forEach((m) => appendBubbleToStream(m, bubbleHandlers));
 
   flushReadReceipts();
-  rtc.dialPartner();
+  rtc.syncConnection();
 }
 
-function updateChatHeader() {
-  const partner = getPartner();
-  if (!partner) return;
-  const isOnline = rtc && rtc.isOnline();
-  document.getElementById('chatAvatarLetter').textContent = (partner.name || partner.peerId).charAt(0).toUpperCase();
-  document.getElementById('chatPeerName').textContent = partner.name || partner.peerId;
-  const sub = document.getElementById('chatPeerSub');
-  sub.textContent = isOnline ? 'online' : `${partner.peerId} • offline`;
-  sub.className = isOnline ? 'peer-sub online' : 'peer-sub';
-  document.getElementById('chatOnlineDot').className = isOnline ? 'status-dot online' : 'status-dot';
+function updateRoomHeader() {
+  const room = getSavedRoom();
+  if (!room) return;
+  const online = rtc && rtc.isPeerOnline();
+  document.getElementById('chatRoomTitle').textContent = '1-to-1 Device';
+  const sub = document.getElementById('chatRoomSub');
+  sub.textContent = online ? 'Online' : 'Offline';
+  sub.className = online ? 'peer-sub online' : 'peer-sub';
+  document.getElementById('chatOnlineDot').className = online ? 'status-dot online' : 'status-dot';
 }
 
-async function flushQueuedMessages() {
-  const diskMsgs = await getAllMessages();
-  for (const m of diskMsgs) {
-    if (m.dir === 'out' && (m.tick || 1) === 1) {
-      if (m.kind === 'text') await rtc.sendEncryptedText(m);
-      else if (m.kind === 'file' && m.blob) {
-        await rtc.sendEncryptedFile(m, (pct) => setTransferProgressUI(m.id, pct));
+function createRoomQr() {
+  stopScanner();
+  const roomId = Math.random().toString(36).substring(2, 10).toUpperCase();
+  const secret = Math.random().toString(36).substring(2, 14) + Math.random().toString(36).substring(2, 8);
+  const room = { roomId, secret, role: 'host' };
+  saveRoom(room);
+  rtc.rebuildForRoom();
+
+  currentShareUrl = `${location.origin}/?key=${encodeURIComponent(MASTER_ACCESS_CODE)}&room=${encodeURIComponent(room.roomId)}&s=${encodeURIComponent(room.secret)}`;
+  const container = document.getElementById('qrCodeContainer');
+  container.innerHTML = '';
+  new QRCode(container, {
+    text: currentShareUrl,
+    width: 210,
+    height: 210,
+    correctLevel: QRCode.CorrectLevel.M
+  });
+  document.getElementById('scannerWrap').classList.add('hidden');
+  document.getElementById('qrBoxWrap').classList.remove('hidden');
+}
+
+async function startScanner() {
+  document.getElementById('qrBoxWrap').classList.add('hidden');
+  document.getElementById('scannerWrap').classList.remove('hidden');
+  const video = document.getElementById('qrVideo');
+
+  try {
+    scanStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'environment' },
+      audio: false
+    });
+    video.srcObject = scanStream;
+    await video.play();
+
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+
+    const tick = () => {
+      if (!scanStream) return;
+      if (video.readyState === video.HAVE_ENOUGH_DATA) {
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const code = jsQR(imgData.data, canvas.width, canvas.height, { inversionAttempts: 'dontInvert' });
+        if (code && code.data) {
+          handleScannedQr(code.data);
+          return;
+        }
       }
-    }
+      scanRafId = requestAnimationFrame(tick);
+    };
+    scanRafId = requestAnimationFrame(tick);
+  } catch (_) {
+    showToast('Camera blocked');
+    stopScanner();
   }
-  while (pendingSendQueue.length > 0) {
-    const item = pendingSendQueue.shift();
-    if (item.kind === 'text') await rtc.sendEncryptedText(item);
-    else if (item.kind === 'file' && item.blob) {
-      await rtc.sendEncryptedFile(item, (pct) => setTransferProgressUI(item.id, pct));
-    }
+}
+
+function stopScanner() {
+  if (scanRafId) {
+    cancelAnimationFrame(scanRafId);
+    scanRafId = null;
+  }
+  if (scanStream) {
+    scanStream.getTracks().forEach((t) => t.stop());
+    scanStream = null;
+  }
+  const video = document.getElementById('qrVideo');
+  if (video) video.srcObject = null;
+  document.getElementById('scannerWrap').classList.add('hidden');
+}
+
+function handleScannedQr(raw) {
+  stopScanner();
+  try {
+    const parsed = new URL(raw);
+    const roomId = (parsed.searchParams.get('room') || '').trim();
+    const secret = (parsed.searchParams.get('s') || '').trim();
+    if (!roomId || !secret) return showToast('Invalid QR');
+
+    saveRoom({ roomId, secret, role: 'joiner' });
+    rtc.rebuildForRoom();
+    showChatScreen();
+  } catch (_) {
+    showToast('Invalid QR');
   }
 }
 
@@ -322,24 +342,52 @@ function flushReadReceipts() {
   }
 }
 
+async function handleOneClickPaste() {
+  if (!rtc.isPeerOnline()) return showToast('Partner offline');
+  try {
+    if (navigator.clipboard && navigator.clipboard.read) {
+      const items = await navigator.clipboard.read();
+      for (const item of items) {
+        const imgType = item.types.find((t) => t.startsWith('image/'));
+        if (imgType) {
+          const blob = await item.getType(imgType);
+          const ext = imgType.split('/')[1] || 'png';
+          await sendFileMessage(new File([blob], `pasted-${Date.now()}.${ext}`, { type: imgType }));
+          return;
+        }
+        if (item.types.includes('text/plain')) {
+          const textBlob = await item.getType('text/plain');
+          const txt = (await textBlob.text()).trim();
+          if (txt) {
+            await sendTextDirect(txt);
+            return;
+          }
+        }
+      }
+    }
+    if (navigator.clipboard && navigator.clipboard.readText) {
+      const txt = (await navigator.clipboard.readText()).trim();
+      if (txt) {
+        await sendTextDirect(txt);
+        return;
+      }
+    }
+    showToast('Clipboard empty');
+  } catch (_) {
+    showToast('Paste permission blocked');
+  }
+}
+
 function setupUIEvents() {
-  const copyMyId = () => {
-    navigator.clipboard.writeText(getMyDeviceId());
-    showToast(`Copied: ${getMyDeviceId()}`);
-  };
-  document.getElementById('btnCopySetupId').onclick = copyMyId;
-  document.getElementById('btnCopyMyIdMenu').onclick = copyMyId;
+  document.getElementById('btnCreateQr').onclick = createRoomQr;
+  document.getElementById('btnNewQr').onclick = createRoomQr;
+  document.getElementById('btnScanQr').onclick = startScanner;
+  document.getElementById('btnStopScan').onclick = stopScanner;
 
-  document.getElementById('btnConnectNow').onclick = async () => {
-    const name = document.getElementById('inpContactName').value.trim();
-    const targetId = document.getElementById('inpTargetDevId').value.trim().toUpperCase();
-    const pin = document.getElementById('inpSharedPin').value.trim();
-
-    if (!targetId || pin.length < 4) return showToast('Enter Device ID & 4+ char PIN');
-    if (targetId === getMyDeviceId()) return showToast('Cannot pair same ID');
-
-    savePartner({ peerId: targetId, name: name || targetId, pin });
-    await showChatScreen();
+  document.getElementById('btnCopyRoomLink').onclick = () => {
+    if (!currentShareUrl) return;
+    navigator.clipboard.writeText(currentShareUrl);
+    showToast('Link copied');
   };
 
   const chatDd = document.getElementById('chatDropdown');
@@ -349,22 +397,11 @@ function setupUIEvents() {
   };
   document.body.onclick = () => chatDd.classList.add('hidden');
 
-  document.getElementById('btnRenameContact').onclick = () => {
-    const partner = getPartner();
-    if (!partner) return;
-    const next = prompt('Rename:', partner.name || partner.peerId);
-    if (next && next.trim()) {
-      savePartner({ name: next.trim() });
-      updateChatHeader();
-    }
-  };
-
-  document.getElementById('btnCopyMagicInvite').onclick = () => {
-    const partner = getPartner();
-    if (!partner) return;
-    const url = `${location.origin}/?key=${encodeURIComponent(MASTER_ACCESS_CODE)}&add=${encodeURIComponent(getMyDeviceId())}&pin=${encodeURIComponent(partner.pin)}&name=Peer`;
-    navigator.clipboard.writeText(url);
-    showToast('Pair link copied');
+  document.getElementById('btnShowRoomQr').onclick = () => {
+    const room = getSavedRoom();
+    if (!room) return;
+    showQrScreen();
+    createRoomQr();
   };
 
   document.getElementById('btnClearThisChat').onclick = async () => {
@@ -372,19 +409,19 @@ function setupUIEvents() {
     ramOnlyMessages.length = 0;
     await clearAllMessages();
     document.getElementById('chatStream').innerHTML = '';
-    showToast('Chat cleared');
+    showToast('Cleared');
   };
 
-  document.getElementById('btnUnpairContact').onclick = async () => {
+  document.getElementById('btnUnpairRoom').onclick = async () => {
     clearAllSelections();
     stopVoiceMic();
-    rtc.disconnectPartner();
+    stopScanner();
     ramOnlyMessages.length = 0;
-    pendingSendQueue.length = 0;
     await clearAllMessages();
-    clearPartner();
-    showConnectScreen();
-    showToast('Disconnected');
+    clearRoom();
+    document.getElementById('qrBoxWrap').classList.add('hidden');
+    rtc.rebuildForRoom();
+    showQrScreen();
   };
 
   document.getElementById('btnCancelCopy').onclick = clearAllSelections;
@@ -404,6 +441,8 @@ function setupUIEvents() {
   document.getElementById('btnLightboxCopy').onclick = () => {
     if (lightboxCurrentMsg) copyImagesToClipboard([lightboxCurrentMsg]);
   };
+
+  document.getElementById('btnQuickPaste').onclick = handleOneClickPaste;
 
   const inp = document.getElementById('msgInput');
   inp.oninput = updateFabIcon;
@@ -435,41 +474,31 @@ function setupUIEvents() {
   document.getElementById('fileFolderPicker').onchange = onFilesChosen;
   document.getElementById('cameraCapturePicker').onchange = onFilesChosen;
 
-  // Calls
-  document.getElementById('btnVideoCall').onclick = () => initiateCall(true);
-  document.getElementById('btnAudioCall').onclick = () => initiateCall(false);
-  document.getElementById('btnAcceptCall').onclick = acceptCall;
-  document.getElementById('btnDeclineCall').onclick = declineCall;
-  document.getElementById('btnCallHangup').onclick = () => cleanupCallUI(true);
-
-  document.getElementById('btnCallMute').onclick = () => {
-    if (!localStream) return;
-    isMuted = !isMuted;
-    localStream.getAudioTracks().forEach((t) => (t.enabled = !isMuted));
-    document.getElementById('svgCallMicOn').classList.toggle('hidden', isMuted);
-    document.getElementById('svgCallMicOff').classList.toggle('hidden', !isMuted);
-  };
-
-  document.getElementById('btnCallVideoToggle').onclick = () => {
-    if (!localStream) return;
-    const tracks = localStream.getVideoTracks();
-    if (!tracks.length) return;
-    isCamOff = !isCamOff;
-    tracks.forEach((t) => (t.enabled = !isCamOff));
-    document.getElementById('localVideo').style.display = isCamOff ? 'none' : 'block';
-    document.getElementById('svgCallCamOn').classList.toggle('hidden', isCamOff);
-    document.getElementById('svgCallCamOff').classList.toggle('hidden', !isCamOff);
-  };
-
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') stopVoiceMic();
     else if (document.visibilityState === 'visible') flushReadReceipts();
   });
 }
 
+async function sendTextDirect(text) {
+  if (!getSavedRoom()) return;
+  if (!rtc.isPeerOnline()) return showToast('Partner offline');
+
+  const msg = {
+    id: `m-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    kind: 'text', text, dir: 'out', ts: Date.now(), tick: 1
+  };
+
+  await saveMessageRecord(msg);
+  appendBubbleToStream(msg, bubbleHandlers);
+  await rtc.sendEncryptedText(msg);
+}
+
 async function sendTextMessage(keepKeyboardOpen = true) {
   stopVoiceMic();
-  if (!getPartner()) return;
+  if (!getSavedRoom()) return;
+  if (!rtc.isPeerOnline()) return showToast('Partner offline');
+
   const inp = document.getElementById('msgInput');
   const text = inp.value.trim();
   if (!text) return;
@@ -479,20 +508,16 @@ async function sendTextMessage(keepKeyboardOpen = true) {
   updateFabIcon();
   if (keepKeyboardOpen) inp.focus();
 
-  const msg = {
-    id: `m-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    kind: 'text', text, dir: 'out', ts: Date.now(), tick: 1
-  };
-
-  await saveMessageRecord(msg);
-  appendBubbleToStream(msg, bubbleHandlers);
-
-  const sent = await rtc.sendEncryptedText(msg);
-  if (!sent) pendingSendQueue.push(msg);
+  await sendTextDirect(text);
 }
 
+// Start sending ONLY when both devices are Online so transfer does not stall midway
 async function sendFileMessage(file) {
-  if (!getPartner()) return;
+  if (!getSavedRoom()) return;
+  if (!rtc.isPeerOnline()) {
+    return showToast('Wait for both devices Online');
+  }
+
   const mime = file.type || 'application/octet-stream';
   const isLargeRamOnly = file.size > LARGE_FILE_THRESHOLD;
 
@@ -502,11 +527,8 @@ async function sendFileMessage(file) {
     mime, blob: file, dir: 'out', ts: Date.now(), tick: 1, ramOnly: isLargeRamOnly
   };
 
-  if (isLargeRamOnly) {
-    ramOnlyMessages.push(msg);
-  } else {
-    await saveMessageRecord(msg);
-  }
+  if (isLargeRamOnly) ramOnlyMessages.push(msg);
+  else await saveMessageRecord(msg);
 
   appendBubbleToStream(msg, bubbleHandlers);
 
@@ -515,8 +537,7 @@ async function sendFileMessage(file) {
   });
 
   if (!sent) {
-    pendingSendQueue.push(msg);
-    showToast('Queued until online');
+    showToast('Connection dropped');
   }
 }
 
@@ -529,6 +550,7 @@ function updateFabIcon() {
 
 function setWaveformVisible(show) {
   document.getElementById('msgInput').classList.toggle('hidden', show);
+  document.getElementById('btnQuickPaste').classList.toggle('hidden', show);
   document.getElementById('btnPickFiles').classList.toggle('hidden', show);
   document.getElementById('btnOpenCamera').classList.toggle('hidden', show);
   document.getElementById('waveformBox').classList.toggle('hidden', !show);
@@ -591,133 +613,4 @@ function stopVoiceMic() {
   setWaveformVisible(false);
   if (recognition) { try { recognition.stop(); } catch (_) {} }
   updateFabIcon();
-}
-
-function playFallbackBeep() {
-  if (ringTimer) return;
-  const play = () => {
-    try {
-      audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
-      osc.frequency.setValueAtTime(540, audioCtx.currentTime);
-      osc.frequency.setValueAtTime(680, audioCtx.currentTime + 0.16);
-      gain.gain.setValueAtTime(0.08, audioCtx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.5);
-      osc.connect(gain); gain.connect(audioCtx.destination);
-      osc.start(); osc.stop(audioCtx.currentTime + 0.5);
-    } catch (_) {}
-  };
-  play();
-  ringTimer = setInterval(play, 2200);
-}
-
-function startRingtone() {
-  stopRingtone();
-  const audioEl = document.getElementById('ringtoneAudio');
-  if (audioEl) {
-    audioEl.currentTime = 0;
-    audioEl.play().catch(() => playFallbackBeep());
-  } else {
-    playFallbackBeep();
-  }
-}
-
-function stopRingtone() {
-  const audioEl = document.getElementById('ringtoneAudio');
-  if (audioEl) {
-    audioEl.pause();
-    audioEl.currentTime = 0;
-  }
-  if (ringTimer) { clearInterval(ringTimer); ringTimer = null; }
-}
-
-function startCallTimer() {
-  clearInterval(callDurationTimer);
-  callSeconds = 0;
-  callDurationTimer = setInterval(() => {
-    callSeconds++;
-    const mins = String(Math.floor(callSeconds / 60)).padStart(2, '0');
-    const secs = String(callSeconds % 60).padStart(2, '0');
-    document.getElementById('callTimerLabel').textContent = `${mins}:${secs}`;
-  }, 1000);
-}
-
-async function initiateCall(withVideo) {
-  if (!rtc.isOnline()) return showToast('Device offline');
-  try {
-    localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: withVideo });
-  } catch (_) {
-    if (withVideo) {
-      localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-      withVideo = false;
-    } else return showToast('Mic permission required');
-  }
-  openCallOverlay(withVideo, 'Ringing...');
-  const call = rtc.startMediaCall(localStream, withVideo);
-  if (call) bindCallStream(call);
-}
-
-async function acceptCall() {
-  stopRingtone();
-  document.getElementById('incomingCallBanner').style.display = 'none';
-  if (!incomingCall) return;
-  const wantVideo = incomingCall.metadata?.video !== false;
-  try {
-    localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: wantVideo });
-    openCallOverlay(wantVideo, 'Connected');
-    incomingCall.answer(localStream);
-    bindCallStream(incomingCall);
-    incomingCall = null;
-  } catch (_) {
-    declineCall();
-  }
-}
-
-function declineCall() {
-  stopRingtone();
-  document.getElementById('incomingCallBanner').style.display = 'none';
-  if (incomingCall) {
-    rtc.sendCallControl('decline');
-    try { incomingCall.close(); } catch (_) {}
-    incomingCall = null;
-  }
-}
-
-function openCallOverlay(withVideo, label) {
-  const partner = getPartner();
-  document.getElementById('callPeerLabel').textContent = partner?.name || 'Call';
-  document.getElementById('callTimerLabel').textContent = label;
-  document.getElementById('localVideo').srcObject = localStream;
-  document.getElementById('localVideo').style.display = withVideo ? 'block' : 'none';
-  document.getElementById('callAvatarCenter').style.display = withVideo ? 'none' : 'block';
-  document.getElementById('callOverlay').classList.remove('hidden');
-}
-
-function bindCallStream(call) {
-  activeCall = call;
-  call.on('stream', (remote) => {
-    document.getElementById('remoteVideo').srcObject = remote;
-    const hasVid = remote.getVideoTracks().length > 0;
-    document.getElementById('callAvatarCenter').style.display = hasVid ? 'none' : 'block';
-    startCallTimer();
-  });
-  call.on('close', () => cleanupCallUI(false));
-  call.on('error', () => cleanupCallUI(false));
-}
-
-function cleanupCallUI(notifyRemote) {
-  stopRingtone();
-  clearInterval(callDurationTimer);
-  if (notifyRemote) rtc.sendCallControl('end');
-  if (activeCall) { try { activeCall.close(); } catch (_) {} activeCall = null; }
-  if (localStream) { localStream.getTracks().forEach((t) => t.stop()); localStream = null; }
-  isMuted = false;
-  isCamOff = false;
-  document.getElementById('svgCallMicOn').classList.remove('hidden');
-  document.getElementById('svgCallMicOff').classList.add('hidden');
-  document.getElementById('svgCallCamOn').classList.remove('hidden');
-  document.getElementById('svgCallCamOff').classList.add('hidden');
-  document.getElementById('remoteVideo').srcObject = null;
-  document.getElementById('callOverlay').classList.add('hidden');
 }
