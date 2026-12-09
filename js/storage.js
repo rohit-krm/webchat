@@ -1,11 +1,10 @@
-const DB_NAME = 'VoxaIndexedDB_v2';
+const DB_NAME = 'VoxaSingleDB_v3';
 const STORE_MSGS = 'messages';
 const MAX_CACHE_BYTES = 100 * 1024 * 1024; // 100 MB Rolling Cap
-const MAX_LOCAL_FILE_BYTES = 20 * 1024 * 1024; // > 20 MB RAM-only (never saved to disk)
-const RETENTION_MS = 30 * 24 * 60 * 60 * 1000; // 30 Days Retention
+const MAX_LOCAL_FILE_BYTES = 20 * 1024 * 1024; // > 20 MB RAM-only (auto-deleted on browser close)
+const RETENTION_MS = 30 * 24 * 60 * 60 * 1000; // 30 Days
 
-const CONTACTS_KEY = 'voxa_contacts_v2';
-const FOCUSED_PEER_KEY = 'voxa_focused_peer_v2';
+const PARTNER_KEY = 'voxa_single_partner_v3';
 
 function openDb() {
   return new Promise((resolve, reject) => {
@@ -14,7 +13,6 @@ function openDb() {
       const db = e.target.result;
       if (!db.objectStoreNames.contains(STORE_MSGS)) {
         const store = db.createObjectStore(STORE_MSGS, { keyPath: 'id' });
-        store.createIndex('peerId', 'peerId', { unique: false });
         store.createIndex('ts', 'ts', { unique: false });
       }
     };
@@ -23,45 +21,27 @@ function openDb() {
   });
 }
 
-export function getFocusedPeerId() {
-  const saved = localStorage.getItem(FOCUSED_PEER_KEY);
-  const contacts = getContacts();
-  if (saved && contacts[saved]) return saved;
-  const first = Object.keys(contacts)[0] || '';
-  if (first) setFocusedPeerId(first);
-  return first;
-}
-
-export function setFocusedPeerId(peerId) {
-  if (peerId) localStorage.setItem(FOCUSED_PEER_KEY, peerId);
-  else localStorage.removeItem(FOCUSED_PEER_KEY);
-}
-
-export function getContacts() {
-  return JSON.parse(localStorage.getItem(CONTACTS_KEY) || '{}');
-}
-
-export function saveContact(peerId, data) {
-  const all = getContacts();
-  all[peerId] = { ...(all[peerId] || {}), peerId, ...data };
-  localStorage.setItem(CONTACTS_KEY, JSON.stringify(all));
-  if (!localStorage.getItem(FOCUSED_PEER_KEY)) {
-    setFocusedPeerId(peerId);
-  }
-  return all[peerId];
-}
-
-export function removeContact(peerId) {
-  const all = getContacts();
-  delete all[peerId];
-  localStorage.setItem(CONTACTS_KEY, JSON.stringify(all));
-  if (localStorage.getItem(FOCUSED_PEER_KEY) === peerId) {
-    const nextPeer = Object.keys(all)[0] || '';
-    setFocusedPeerId(nextPeer);
+// Single paired partner { peerId, name, pin }
+export function getPartner() {
+  try {
+    return JSON.parse(localStorage.getItem(PARTNER_KEY) || 'null');
+  } catch (_) {
+    return null;
   }
 }
 
-// Saves <= 20MB items to IndexedDB; > 20MB stays in RAM until browser/tab closes
+export function savePartner(data) {
+  const prev = getPartner() || {};
+  const next = { ...prev, ...data };
+  localStorage.setItem(PARTNER_KEY, JSON.stringify(next));
+  return next;
+}
+
+export function clearPartner() {
+  localStorage.removeItem(PARTNER_KEY);
+}
+
+// Save <= 20MB items to IndexedDB; > 20MB stays in RAM only
 export async function saveMessageRecord(record) {
   const byteSize = record.blob ? record.blob.size : (record.text ? record.text.length * 2 : 128);
   if (record.kind === 'file' && byteSize > MAX_LOCAL_FILE_BYTES) {
@@ -90,12 +70,12 @@ export async function updateMessageTick(msgId, newTick) {
   };
 }
 
-export async function markOutgoingReadForPeer(peerId, msgIds = null) {
+export async function markOutgoingRead(msgIds = null) {
   const db = await openDb();
   const tx = db.transaction(STORE_MSGS, 'readwrite');
   const store = tx.objectStore(STORE_MSGS);
-  const idx = store.index('peerId').openCursor(IDBKeyRange.only(peerId));
-  idx.onsuccess = (e) => {
+  const req = store.openCursor();
+  req.onsuccess = (e) => {
     const cursor = e.target.result;
     if (!cursor) return;
     const m = cursor.value;
@@ -107,30 +87,23 @@ export async function markOutgoingReadForPeer(peerId, msgIds = null) {
   };
 }
 
-export async function getMessagesForPeer(peerId) {
+export async function getAllMessages() {
   await enforceRetentionAndCap();
   const db = await openDb();
   return new Promise((resolve) => {
     const tx = db.transaction(STORE_MSGS, 'readonly');
-    const req = tx.objectStore(STORE_MSGS).index('peerId').getAll(IDBKeyRange.only(peerId));
+    const req = tx.objectStore(STORE_MSGS).getAll();
     req.onsuccess = () => resolve((req.result || []).sort((a, b) => a.ts - b.ts));
   });
 }
 
-export async function clearMessagesForPeer(peerId) {
+export async function clearAllMessages() {
   const db = await openDb();
   const tx = db.transaction(STORE_MSGS, 'readwrite');
-  const store = tx.objectStore(STORE_MSGS);
-  const idx = store.index('peerId').openCursor(IDBKeyRange.only(peerId));
-  idx.onsuccess = (e) => {
-    const cursor = e.target.result;
-    if (!cursor) return;
-    cursor.delete();
-    cursor.continue();
-  };
+  tx.objectStore(STORE_MSGS).clear();
+  await new Promise((res) => (tx.oncomplete = res));
 }
 
-// Auto-delete > 30 days & rolling delete oldest items if total > 100MB
 export async function enforceRetentionAndCap() {
   const cutoffTs = Date.now() - RETENTION_MS;
   const db = await openDb();
