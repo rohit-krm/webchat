@@ -1,10 +1,11 @@
-const DB_NAME = 'VoxaIndexedDB_v1';
+const DB_NAME = 'VoxaIndexedDB_v2';
 const STORE_MSGS = 'messages';
-const MAX_CACHE_BYTES = 100 * 1024 * 1024; // 100 MB Max Total Cache
-const MAX_SINGLE_FILE_CACHE = 50 * 1024 * 1024; // > 50 MB never stored locally
+const MAX_CACHE_BYTES = 100 * 1024 * 1024; // 100 MB Rolling Cap
+const MAX_LOCAL_FILE_BYTES = 20 * 1024 * 1024; // > 20 MB RAM-only (never saved to disk)
+const RETENTION_MS = 30 * 24 * 60 * 60 * 1000; // 30 Days Retention
 
-const CONTACTS_KEY = 'voxa_contacts_v1';
-const RETENTION_KEY = 'voxa_retention_days_v1';
+const CONTACTS_KEY = 'voxa_contacts_v2';
+const FOCUSED_PEER_KEY = 'voxa_focused_peer_v2';
 
 function openDb() {
   return new Promise((resolve, reject) => {
@@ -22,17 +23,20 @@ function openDb() {
   });
 }
 
-export function getRetentionDays() {
-  const val = parseInt(localStorage.getItem(RETENTION_KEY) || '1', 10);
-  return Math.min(10, Math.max(1, isNaN(val) ? 1 : val));
+export function getFocusedPeerId() {
+  const saved = localStorage.getItem(FOCUSED_PEER_KEY);
+  const contacts = getContacts();
+  if (saved && contacts[saved]) return saved;
+  const first = Object.keys(contacts)[0] || '';
+  if (first) setFocusedPeerId(first);
+  return first;
 }
 
-export function setRetentionDays(days) {
-  const safe = Math.min(10, Math.max(1, parseInt(days, 10) || 1));
-  localStorage.setItem(RETENTION_KEY, String(safe));
+export function setFocusedPeerId(peerId) {
+  if (peerId) localStorage.setItem(FOCUSED_PEER_KEY, peerId);
+  else localStorage.removeItem(FOCUSED_PEER_KEY);
 }
 
-// Contacts Registry (Device ID + Custom Nickname + PIN + Unread Count)
 export function getContacts() {
   return JSON.parse(localStorage.getItem(CONTACTS_KEY) || '{}');
 }
@@ -41,6 +45,9 @@ export function saveContact(peerId, data) {
   const all = getContacts();
   all[peerId] = { ...(all[peerId] || {}), peerId, ...data };
   localStorage.setItem(CONTACTS_KEY, JSON.stringify(all));
+  if (!localStorage.getItem(FOCUSED_PEER_KEY)) {
+    setFocusedPeerId(peerId);
+  }
   return all[peerId];
 }
 
@@ -48,14 +55,17 @@ export function removeContact(peerId) {
   const all = getContacts();
   delete all[peerId];
   localStorage.setItem(CONTACTS_KEY, JSON.stringify(all));
+  if (localStorage.getItem(FOCUSED_PEER_KEY) === peerId) {
+    const nextPeer = Object.keys(all)[0] || '';
+    setFocusedPeerId(nextPeer);
+  }
 }
 
-// Save Message or Media (Enforces >50MB skip & 100MB rolling limit)
+// Saves <= 20MB items to IndexedDB; > 20MB stays in RAM until browser/tab closes
 export async function saveMessageRecord(record) {
   const byteSize = record.blob ? record.blob.size : (record.text ? record.text.length * 2 : 128);
-  // Rule: Do NOT locally store media larger than 50MB
-  if (record.kind === 'file' && byteSize > MAX_SINGLE_FILE_CACHE) {
-    return;
+  if (record.kind === 'file' && byteSize > MAX_LOCAL_FILE_BYTES) {
+    return false;
   }
 
   const db = await openDb();
@@ -63,6 +73,7 @@ export async function saveMessageRecord(record) {
   tx.objectStore(STORE_MSGS).put({ ...record, byteSize });
   await new Promise((res) => (tx.oncomplete = res));
   await enforceRetentionAndCap();
+  return true;
 }
 
 export async function updateMessageTick(msgId, newTick) {
@@ -102,10 +113,7 @@ export async function getMessagesForPeer(peerId) {
   return new Promise((resolve) => {
     const tx = db.transaction(STORE_MSGS, 'readonly');
     const req = tx.objectStore(STORE_MSGS).index('peerId').getAll(IDBKeyRange.only(peerId));
-    req.onsuccess = () => {
-      const list = (req.result || []).sort((a, b) => a.ts - b.ts);
-      resolve(list);
-    };
+    req.onsuccess = () => resolve((req.result || []).sort((a, b) => a.ts - b.ts));
   });
 }
 
@@ -122,10 +130,9 @@ export async function clearMessagesForPeer(peerId) {
   };
 }
 
-// Auto-Purge expired days (1–10 days) & trim oldest if total exceeds 100MB
+// Auto-delete > 30 days & rolling delete oldest items if total > 100MB
 export async function enforceRetentionAndCap() {
-  const days = getRetentionDays();
-  const cutoffTs = Date.now() - days * 24 * 60 * 60 * 1000;
+  const cutoffTs = Date.now() - RETENTION_MS;
   const db = await openDb();
 
   const allItems = await new Promise((resolve) => {
