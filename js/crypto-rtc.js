@@ -1,12 +1,13 @@
 import { getSavedRoom } from './storage.js';
 
-const DEV_ID_KEY = 'voksa_dev_id_v5';
+const DEV_ID_KEY = 'beam_dev_id_v6';
 const CHUNK_SIZE = 64 * 1024;
+const MAX_MSGS_PER_SEC = 25;
 
 function getMyDeviceId() {
   let id = localStorage.getItem(DEV_ID_KEY);
   if (!id) {
-    id = 'D-' + Math.random().toString(36).substring(2, 10).toUpperCase();
+    id = 'B-' + Math.random().toString(36).substring(2, 10).toUpperCase();
     localStorage.setItem(DEV_ID_KEY, id);
   }
   return id;
@@ -16,7 +17,7 @@ async function deriveRoomKey(roomId, secret) {
   const enc = new TextEncoder();
   const base = await crypto.subtle.importKey('raw', enc.encode(secret), 'PBKDF2', false, ['deriveKey']);
   return crypto.subtle.deriveKey(
-    { name: 'PBKDF2', salt: enc.encode('voksa-qr-' + roomId), iterations: 60000, hash: 'SHA-256' },
+    { name: 'PBKDF2', salt: enc.encode('beam-room-' + roomId), iterations: 60000, hash: 'SHA-256' },
     base,
     { name: 'AES-GCM', length: 256 },
     false,
@@ -34,15 +35,24 @@ async function decryptPayload(key, ivArr, cipherBuf) {
   return crypto.subtle.decrypt({ name: 'AES-GCM', iv: new Uint8Array(ivArr) }, key, cipherBuf);
 }
 
-export class VoksaQrRtc {
+export class BeamRtc {
   constructor(callbacks) {
     this.myDevId = getMyDeviceId();
     this.cb = callbacks;
     this.peer = null;
     this.conn = null;
-    this.pairedDevId = null; // Strictly 1-to-1: 2 devices maximum (self + 1 paired device)
+    this.pairedDevId = null; // Strictly 2 devices maximum (self + 1 paired device)
     this.incomingBuffers = new Map();
     this.reconnectTimer = null;
+    this.rxTimestamps = [];
+  }
+
+  _allowPacketRate() {
+    const now = Date.now();
+    this.rxTimestamps = this.rxTimestamps.filter((t) => now - t < 1000);
+    if (this.rxTimestamps.length >= MAX_MSGS_PER_SEC) return false;
+    this.rxTimestamps.push(now);
+    return true;
   }
 
   start() {
@@ -75,8 +85,8 @@ export class VoksaQrRtc {
 
     const room = getSavedRoom();
     const regId = (room && room.role === 'host')
-      ? `voksa-h-${room.roomId}`
-      : `voksa-j-${this.myDevId}`;
+      ? `beam-h-${room.roomId}`
+      : `beam-j-${this.myDevId}`;
 
     this.cb.onNetworkState('Connecting...');
     this.peer = new Peer(regId, {
@@ -90,7 +100,7 @@ export class VoksaQrRtc {
     });
 
     this.peer.on('open', () => {
-      this.cb.onNetworkState('Ready');
+      this.cb.onNetworkState('Online');
       this.syncConnection();
     });
 
@@ -104,7 +114,7 @@ export class VoksaQrRtc {
         return;
       }
 
-      // Enforce 2-person room limit: reject any 3rd device
+      // Strictly 1-to-1: reject any 3rd device
       if (this.pairedDevId && this.pairedDevId !== senderDevId) {
         incomingConn.close();
         return;
@@ -135,7 +145,7 @@ export class VoksaQrRtc {
 
     if (room.role === 'joiner') {
       try {
-        const c = this.peer.connect(`voksa-h-${room.roomId}`, {
+        const c = this.peer.connect(`beam-h-${room.roomId}`, {
           reliable: true,
           metadata: { devId: this.myDevId, roomId: room.roomId }
         });
@@ -158,6 +168,7 @@ export class VoksaQrRtc {
     });
 
     c.on('data', async (pkt) => {
+      if (!this._allowPacketRate()) return;
       const r = getSavedRoom();
       if (!r || r.roomId !== room.roomId) { c.close(); return; }
       const key = await deriveRoomKey(r.roomId, r.secret);
@@ -168,6 +179,10 @@ export class VoksaQrRtc {
       }
       if (pkt.type === 'ack_read') {
         this.cb.onMessagesRead(pkt.msgIds);
+        return;
+      }
+      if (pkt.type === 'typing' && this.pairedDevId) {
+        this.cb.onPeerTyping(!!pkt.active);
         return;
       }
 
@@ -239,6 +254,7 @@ export class VoksaQrRtc {
       if (this.conn === c) {
         this.conn = null;
         this.pairedDevId = null;
+        this.cb.onPeerTyping(false);
         this.cb.onPeerStatusChanged(false);
       }
     });
@@ -246,6 +262,11 @@ export class VoksaQrRtc {
 
   isPeerOnline() {
     return !!(this.conn && this.conn.open && this.pairedDevId);
+  }
+
+  sendTypingState(active) {
+    if (!this.isPeerOnline()) return;
+    try { this.conn.send({ type: 'typing', active: !!active }); } catch (_) {}
   }
 
   async sendEncryptedText(msgObj) {
