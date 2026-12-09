@@ -1,5 +1,3 @@
-import { getContacts, getFocusedPeerId } from './storage.js';
-
 export function showToast(text) {
   const el = document.getElementById('toastBox');
   el.textContent = text;
@@ -14,35 +12,6 @@ export function getTickSvg(state) {
   }
   const color = state === 3 ? '#34b7f1' : '#8696a0';
   return `<svg class="tick-svg" viewBox="0 0 18 11" fill="none"><path d="M11.5 1L4.8 9.2L1.5 6" stroke="${color}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M16.5 1L9.8 9.2L8.2 7.5" stroke="${color}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-}
-
-export function renderSessionsModalList(onlineSet, onSelectSession) {
-  const listEl = document.getElementById('sessionsList');
-  const contacts = getContacts();
-  const focusedId = getFocusedPeerId();
-  const items = Object.values(contacts).sort((a, b) => (b.lastTs || 0) - (a.lastTs || 0));
-
-  if (!items.length) {
-    listEl.innerHTML = `<div class="empty-sub" style="padding:12px 4px;">No saved sessions yet.</div>`;
-    return;
-  }
-
-  listEl.innerHTML = '';
-  items.forEach((c) => {
-    const isOnline = onlineSet.has(c.peerId);
-    const isActive = c.peerId === focusedId;
-    const row = document.createElement('div');
-    row.className = `session-row ${isActive ? 'active' : ''}`;
-    row.innerHTML = `
-      <div>
-        <div class="session-name">${escapeHtml(c.name || c.peerId)} ${isActive ? '• Active' : ''}</div>
-        <div class="session-id">${escapeHtml(c.peerId)}</div>
-      </div>
-      <span class="session-dot ${isOnline ? 'online' : ''}"></span>
-    `;
-    row.onclick = () => onSelectSession(c.peerId);
-    listEl.appendChild(row);
-  });
 }
 
 export async function copyImagesToClipboard(imageRecords) {
@@ -182,7 +151,7 @@ export function appendBubbleToStream(msg, handlers) {
   } else {
     const url = msg.blob ? URL.createObjectURL(msg.blob) : msg.url;
     const ext = (msg.name.split('.').pop() || 'FILE').toUpperCase().slice(0, 4);
-    const ramTag = msg.ramOnly ? ' • RAM (Auto-Clear)' : '';
+    const ramTag = msg.ramOnly ? ' • RAM' : '';
     const doc = document.createElement('div');
     doc.className = 'doc-card';
     doc.innerHTML = `
