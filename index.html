@@ -3,11 +3,13 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, interactive-widget=resizes-content" />
-  <title>Voxa 1-to-1</title>
+  <title>Voksa</title>
   <link rel="manifest" href="/manifest.json" />
   <meta name="theme-color" content="#1f2c34" />
   <link rel="stylesheet" href="/styles.css" />
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <script src="https://unpkg.com/jsqr@1.4.0/dist/jsQR.js"></script>
 </head>
 <body>
 <div class="app-shell">
@@ -37,43 +39,44 @@
   </div>
 
   <!-- ========================================================= -->
-  <!-- VIEW 1: DIRECT 1-TO-1 CONNECT SCREEN (SHOWN FIRST)        -->
+  <!-- VIEW 1: SIMPLE QR ROOM SCREEN (CREATE OR SCAN)            -->
   <!-- ========================================================= -->
-  <div id="connectScreen" class="screen-view">
+  <div id="qrScreen" class="screen-view">
     <header class="top-bar">
       <div class="chat-peer-left">
         <div class="avatar"><span>V</span></div>
         <div class="peer-meta">
-          <div class="peer-title">Voxa 1-to-1</div>
-          <div id="lblNetStatusTop" class="peer-sub">Initializing...</div>
+          <div class="peer-title">Voksa</div>
+          <div id="lblNetStatusTop" class="peer-sub">Connecting...</div>
         </div>
       </div>
     </header>
 
-    <div class="connect-center">
-      <div class="connect-card">
-        <h2>Connect Device</h2>
-        <div class="my-id-box" id="btnCopySetupId" title="Tap to copy">
-          <span>My ID: <strong id="setupMyId">Loading...</strong></span>
-          <span class="copy-tag">Copy</span>
+    <div class="qr-center">
+      <div class="qr-card">
+        <div class="qr-actions-top">
+          <button id="btnCreateRoom" class="btn-primary">Create Room</button>
+          <button id="btnScanQr" class="btn-sec">Scan QR</button>
         </div>
 
-        <label class="lbl">Device Name (Optional)</label>
-        <input type="text" id="inpContactName" class="inp" placeholder="Laptop / Phone" />
+        <div id="qrBoxWrap" class="qr-box-wrap hidden">
+          <div id="qrCodeContainer" class="qr-canvas-box"></div>
+          <div class="qr-link-row">
+            <button id="btnCopyRoomLink" class="mini-pill-btn">Copy Link</button>
+            <button id="btnResetRoom" class="mini-pill-btn danger-pill">New QR</button>
+          </div>
+        </div>
 
-        <label class="lbl">Partner Device ID</label>
-        <input type="text" id="inpTargetDevId" class="inp" placeholder="VX-0000-XXX" />
-
-        <label class="lbl">Secret PIN (4+ chars)</label>
-        <input type="password" id="inpSharedPin" class="inp" placeholder="••••••" />
-
-        <button id="btnConnectNow" class="btn-primary" style="width:100%; margin-top:16px;">Connect</button>
+        <div id="scannerWrap" class="scanner-wrap hidden">
+          <video id="qrVideo" playsinline muted></video>
+          <button id="btnStopScan" class="btn-danger" style="margin-top:10px; width:100%;">Stop Scan</button>
+        </div>
       </div>
     </div>
   </div>
 
   <!-- ========================================================= -->
-  <!-- VIEW 2: ACTIVE 1-TO-1 CHAT & CALL SCREEN                  -->
+  <!-- VIEW 2: 1-TO-1 ROOM CHAT & CALL SCREEN                    -->
   <!-- ========================================================= -->
   <div id="chatScreen" class="screen-view hidden">
     <div id="copyBar" class="copy-bar hidden">
@@ -92,12 +95,12 @@
     <header class="top-bar">
       <div class="chat-peer-left">
         <div class="avatar">
-          <span id="chatAvatarLetter">P</span>
+          <span>R</span>
           <span id="chatOnlineDot" class="status-dot"></span>
         </div>
         <div class="peer-meta">
-          <div id="chatPeerName" class="peer-title">Peer</div>
-          <div id="chatPeerSub" class="peer-sub">offline</div>
+          <div id="chatRoomTitle" class="peer-title">Room</div>
+          <div id="chatRoomSub" class="peer-sub">Waiting...</div>
         </div>
       </div>
 
@@ -112,11 +115,9 @@
           <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg>
         </button>
         <div id="chatDropdown" class="dropdown hidden">
-          <button id="btnCopyMyIdMenu">Copy My ID</button>
-          <button id="btnCopyMagicInvite">Copy Pair Link</button>
-          <button id="btnRenameContact">Rename</button>
+          <button id="btnShowRoomQr">Show QR</button>
           <button id="btnClearThisChat">Clear Chat</button>
-          <button id="btnUnpairContact" style="color:#f87171;">Disconnect &amp; Reset</button>
+          <button id="btnLeaveRoom" style="color:#f87171;">Leave Room</button>
         </div>
       </div>
     </header>
@@ -210,24 +211,12 @@
     </div>
   </div>
 
-  <!-- Master Access Modal -->
+  <!-- Passcode Modal -->
   <div id="accessModal" class="modal-backdrop hidden">
     <div class="modal-box">
       <h2>Passcode</h2>
-      <input type="password" id="inpMasterCode" class="inp" placeholder="Passcode" style="margin-top:10px;" />
+      <input type="password" id="inpMasterCode" class="inp" placeholder="Enter passcode" style="margin-top:10px;" />
       <button id="btnUnlockMaster" class="btn-primary" style="width:100%; margin-top:12px;">Unlock</button>
-    </div>
-  </div>
-
-  <!-- Incoming Pair Approval Modal -->
-  <div id="approvalModal" class="modal-backdrop hidden">
-    <div class="modal-box" style="text-align:center;">
-      <h2>Pair Request</h2>
-      <p id="approvalMessage">Device wants to connect.</p>
-      <div class="modal-row">
-        <button id="btnBlockPeer" class="btn-danger">Block</button>
-        <button id="btnAllowPeer" class="btn-primary">Allow</button>
-      </div>
     </div>
   </div>
 
