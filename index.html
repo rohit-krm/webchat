@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, interactive-widget=resizes-content" />
-  <title>Voxa Chat</title>
+  <title>Voxa 1-to-1</title>
   <link rel="manifest" href="/manifest.json" />
   <meta name="theme-color" content="#1f2c34" />
   <link rel="stylesheet" href="/styles.css" />
@@ -12,13 +12,10 @@
 <body>
 <div class="app-shell">
 
-  <!-- Toast Notification Pill -->
   <div id="toastBox" class="toast-pill"></div>
-
-  <!-- Custom Ringtone Audio (Upload MP3 to /assets/ringtone.mp3 on GitHub) -->
   <audio id="ringtoneAudio" src="/assets/ringtone.mp3" loop preload="auto"></audio>
 
-  <!-- Incoming Call Notification Banner -->
+  <!-- Incoming Call Banner -->
   <div id="incomingCallBanner" class="call-banner">
     <div class="call-banner-left">
       <div class="ring-pulse">
@@ -26,7 +23,7 @@
       </div>
       <div>
         <div id="incomingCallerName" class="banner-title">Incoming Call</div>
-        <div id="incomingCallMode" class="banner-sub">Encrypted Call</div>
+        <div id="incomingCallMode" class="banner-sub">Encrypted</div>
       </div>
     </div>
     <div class="call-banner-btns">
@@ -40,10 +37,45 @@
   </div>
 
   <!-- ========================================================= -->
-  <!-- SINGLE FOCUSED CHAT SCREEN                                -->
+  <!-- VIEW 1: DIRECT 1-TO-1 CONNECT SCREEN (SHOWN FIRST)        -->
   <!-- ========================================================= -->
-  <div id="chatScreen" class="screen-view">
-    <!-- Multi-Select Action Bar -->
+  <div id="connectScreen" class="screen-view">
+    <header class="top-bar">
+      <div class="chat-peer-left">
+        <div class="avatar"><span>V</span></div>
+        <div class="peer-meta">
+          <div class="peer-title">Voxa 1-to-1</div>
+          <div id="lblNetStatusTop" class="peer-sub">Initializing...</div>
+        </div>
+      </div>
+    </header>
+
+    <div class="connect-center">
+      <div class="connect-card">
+        <h2>Connect Device</h2>
+        <div class="my-id-box" id="btnCopySetupId" title="Tap to copy">
+          <span>My ID: <strong id="setupMyId">Loading...</strong></span>
+          <span class="copy-tag">Copy</span>
+        </div>
+
+        <label class="lbl">Device Name (Optional)</label>
+        <input type="text" id="inpContactName" class="inp" placeholder="Laptop / Phone" />
+
+        <label class="lbl">Partner Device ID</label>
+        <input type="text" id="inpTargetDevId" class="inp" placeholder="VX-0000-XXX" />
+
+        <label class="lbl">Secret PIN (4+ chars)</label>
+        <input type="password" id="inpSharedPin" class="inp" placeholder="••••••" />
+
+        <button id="btnConnectNow" class="btn-primary" style="width:100%; margin-top:16px;">Connect</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================= -->
+  <!-- VIEW 2: ACTIVE 1-TO-1 CHAT & CALL SCREEN                  -->
+  <!-- ========================================================= -->
+  <div id="chatScreen" class="screen-view hidden">
     <div id="copyBar" class="copy-bar hidden">
       <div class="copy-bar-left">
         <button id="btnCancelCopy" class="bar-icon-btn" title="Cancel">
@@ -60,52 +92,38 @@
     <header class="top-bar">
       <div class="chat-peer-left">
         <div class="avatar">
-          <span id="chatAvatarLetter">V</span>
+          <span id="chatAvatarLetter">P</span>
           <span id="chatOnlineDot" class="status-dot"></span>
         </div>
         <div class="peer-meta">
-          <div id="chatPeerName" class="peer-title">No Session</div>
-          <div id="chatPeerSub" class="peer-sub" title="Tap to copy My Device ID">
-            ID: <span id="lblMyDeviceId">VX-0000</span> • <span id="lblMyNetworkState">Connecting...</span>
-          </div>
+          <div id="chatPeerName" class="peer-title">Peer</div>
+          <div id="chatPeerSub" class="peer-sub">offline</div>
         </div>
       </div>
 
       <div class="header-actions" style="position:relative;">
-        <button id="btnVideoCall" class="icon-btn hidden" title="Video Call">
+        <button id="btnVideoCall" class="icon-btn" title="Video Call">
           <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
         </button>
-        <button id="btnAudioCall" class="icon-btn hidden" title="Audio Call">
+        <button id="btnAudioCall" class="icon-btn" title="Audio Call">
           <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
         </button>
         <button id="btnChatMenu" class="icon-btn" title="Menu">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg>
         </button>
         <div id="chatDropdown" class="dropdown hidden">
-          <button id="btnOpenSessions">Sessions</button>
-          <button id="btnOpenAddDevice">Connect Device</button>
           <button id="btnCopyMyIdMenu">Copy My ID</button>
-          <button id="btnRenameContact">Rename</button>
           <button id="btnCopyMagicInvite">Copy Pair Link</button>
+          <button id="btnRenameContact">Rename</button>
           <button id="btnClearThisChat">Clear Chat</button>
-          <button id="btnUnpairContact" style="color:#f87171;">Remove Session</button>
+          <button id="btnUnpairContact" style="color:#f87171;">Disconnect &amp; Reset</button>
         </div>
       </div>
     </header>
 
     <div id="chatStream" class="chat-stream"></div>
 
-    <!-- Empty State When No Device Paired Yet -->
-    <div id="emptySessionState" class="empty-state hidden">
-      <div class="empty-card">
-        <div class="empty-title">Connect a Device</div>
-        <div class="empty-sub">Your ID: <strong id="emptyMyId">VX-0000</strong></div>
-        <button id="btnEmptyConnect" class="btn-primary" style="margin-top:12px;">Connect</button>
-      </div>
-    </div>
-
-    <!-- Composer Dock (Shown only when a session is active) -->
-    <div id="composerDock" class="composer-dock hidden">
+    <div class="composer-dock">
       <div class="input-pill">
         <input type="text" id="msgInput" placeholder="Message" autocomplete="off" />
 
@@ -119,7 +137,7 @@
         <input type="file" id="fileFolderPicker" multiple hidden />
         <input type="file" id="cameraCapturePicker" accept="image/*,video/*" capture="environment" hidden />
 
-        <button id="btnPickFiles" class="dock-btn" title="Send Files">
+        <button id="btnPickFiles" class="dock-btn" title="Files">
           <svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor"><path d="M16.5 6v11.5c0 2.21-1.79 4-4 4s-4-1.79-4-4V5a2.5 2.5 0 0 1 5 0v10.5c0 .55-.45 1-1 1s-1-.45-1-1V6H10v9.5a2.5 2.5 0 0 0 5 0V5c0-2.21-1.79-4-4-4S7 2.79 7 5v12.5c0 3.04 2.46 5.5 5.5 5.5s5.5-2.46 5.5-5.5V6h-1.5z"/></svg>
         </button>
 
@@ -136,32 +154,16 @@
     </div>
   </div>
 
-  <!-- ========================================================= -->
-  <!-- SESSIONS SWITCHER MODAL (ACCESSED FROM MENU)              -->
-  <!-- ========================================================= -->
-  <div id="sessionsModal" class="modal-backdrop hidden">
-    <div class="modal-box">
-      <div class="modal-head">
-        <h2>Sessions</h2>
-        <button id="btnCloseSessions" class="mini-close">✕</button>
-      </div>
-      <div id="sessionsList" class="sessions-list"></div>
-      <div class="modal-row">
-        <button id="btnModalNewDevice" class="btn-primary">+ Connect</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Fullscreen Media Lightbox -->
+  <!-- Fullscreen Lightbox -->
   <div id="mediaLightbox" class="lightbox-overlay hidden">
     <div class="lightbox-top">
       <div id="lightboxSizeBadge" class="lightbox-meta">1.2 MB</div>
       <div class="lightbox-actions">
-        <button id="btnLightboxCopy" class="lb-btn" title="Copy Image">
+        <button id="btnLightboxCopy" class="lb-btn" title="Copy">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
           <span>Copy</span>
         </button>
-        <a id="btnLightboxDownload" class="lb-btn" download="media" title="Download">
+        <a id="btnLightboxDownload" class="lb-btn" download="media" title="Save">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
           <span>Save</span>
         </a>
@@ -212,27 +214,8 @@
   <div id="accessModal" class="modal-backdrop hidden">
     <div class="modal-box">
       <h2>Passcode</h2>
-      <p>Enter passcode to unlock.</p>
-      <input type="password" id="inpMasterCode" class="inp" placeholder="Passcode" />
-      <button id="btnUnlockMaster" class="btn-primary" style="margin-top:12px;">Unlock</button>
-    </div>
-  </div>
-
-  <!-- Connect Device Modal -->
-  <div id="addDeviceModal" class="modal-backdrop hidden">
-    <div class="modal-box">
-      <h2>Connect Device</h2>
-      <div class="id-chip">My ID: <strong id="modalMyId">VX-0000</strong></div>
-      <label class="lbl">Name</label>
-      <input type="text" id="inpContactName" class="inp" placeholder="Laptop / Phone" />
-      <label class="lbl">Target Device ID</label>
-      <input type="text" id="inpTargetDevId" class="inp" placeholder="VX-0000-XXX" />
-      <label class="lbl">Secret PIN (4+ chars)</label>
-      <input type="password" id="inpSharedPin" class="inp" placeholder="••••••" />
-      <div class="modal-row">
-        <button id="btnCancelAddDev" class="btn-sec">Cancel</button>
-        <button id="btnSaveAddDev" class="btn-primary">Connect</button>
-      </div>
+      <input type="password" id="inpMasterCode" class="inp" placeholder="Passcode" style="margin-top:10px;" />
+      <button id="btnUnlockMaster" class="btn-primary" style="width:100%; margin-top:12px;">Unlock</button>
     </div>
   </div>
 
