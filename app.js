@@ -1,10 +1,10 @@
 (() => {
   const MASTER_ACCESS_CODE = 'Voksa2026';
-  const UNLOCK_KEY = 'beam_unlocked_v8';
-  const ROOM_KEY = 'beam_room_v8';
-  const DEV_ID_KEY = 'beam_dev_id_v8';
+  const UNLOCK_KEY = 'beam_unlocked_v9';
+  const ROOM_KEY = 'beam_room_v9';
+  const DEV_ID_KEY = 'beam_dev_id_v9';
 
-  const DB_NAME = 'BeamDb_v8';
+  const DB_NAME = 'BeamDb_v9';
   const STORE_MSGS = 'messages';
   const MAX_CACHE_BYTES = 100 * 1024 * 1024; // 100 MB Rolling Cap
   const MAX_LOCAL_FILE_BYTES = 20 * 1024 * 1024; // > 20 MB RAM-only (auto-deleted on browser close)
@@ -173,6 +173,7 @@
       this.pairedDevId = null;
       this.incomingBuffers = new Map();
       this.rxTimestamps = [];
+      this.lastDialAttempt = 0;
     }
 
     _allowRate() {
@@ -190,7 +191,7 @@
       });
       window.addEventListener('focus', () => this.wakeAndHeal());
       window.addEventListener('online', () => this.wakeAndHeal());
-      setInterval(() => this.syncConnection(), 2000);
+      setInterval(() => this.syncConnection(), 1800);
     }
 
     wakeAndHeal() {
@@ -220,7 +221,7 @@
 
       this.peer.on('open', () => {
         this.cb.onNetworkState('Online');
-        this.syncConnection();
+        this.syncConnection(true);
       });
 
       this.peer.on('connection', (incomingConn) => {
@@ -237,8 +238,7 @@
           return;
         }
         if (this.conn && this.conn.open && this.conn !== incomingConn) {
-          incomingConn.close();
-          return;
+          this.conn.close();
         }
         this._bindConnection(incomingConn, roomNow);
       });
@@ -253,14 +253,20 @@
       });
     }
 
-    syncConnection() {
-      if (!this.peer || this.peer.disconnected || this.peer.destroyed) return;
+    syncConnection(force = false) {
+      if (!this.peer || !this.peer.open || this.peer.disconnected || this.peer.destroyed) return;
       const room = getSavedRoom();
       if (!room || !room.roomId) return;
-      if (this.conn && this.conn.open) return;
+      if (this.conn && this.conn.open && this.pairedDevId) return;
 
       if (room.role === 'joiner') {
+        const now = Date.now();
+        if (!force && now - this.lastDialAttempt < 1700) return;
+        this.lastDialAttempt = now;
         try {
+          if (this.conn && !this.conn.open) {
+            try { this.conn.close(); } catch (_) {}
+          }
           const c = this.peer.connect(`beam-h-${room.roomId}`, {
             reliable: true,
             metadata: { devId: this.myDevId, roomId: room.roomId }
@@ -683,6 +689,8 @@
         updateRoomHeader();
         if (isOnline) {
           stopScanner();
+          document.getElementById('qrBoxWrap').classList.add('hidden');
+          document.getElementById('connectedQrModal').classList.add('hidden');
           await showChatScreen();
           if (document.visibilityState === 'visible') flushReadReceipts();
         }
@@ -735,6 +743,7 @@
     if (!room) { showQrScreen(); return; }
     stopScanner();
     document.getElementById('qrScreen').classList.add('hidden');
+    document.getElementById('connectedQrModal').classList.add('hidden');
     document.getElementById('chatScreen').classList.remove('hidden');
     updateRoomHeader();
 
@@ -743,7 +752,7 @@
     const diskMsgs = await getAllMessages();
     [...diskMsgs, ...ramOnlyMessages].sort((a, b) => a.ts - b.ts).forEach((m) => appendBubbleToStream(m, bubbleHandlers));
     flushReadReceipts();
-    rtc.syncConnection();
+    rtc.syncConnection(true);
   }
 
   function updateRoomHeader() {
@@ -1057,8 +1066,12 @@
     inp.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); handleFabClick(true); } };
     document.getElementById('fabMicSend').onclick = (e) => { e.preventDefault(); handleFabClick(true); };
 
-    document.getElementById('btnPickFiles').onclick = () => document.getElementById('fileFolderPicker').click();
-    document.getElementById('btnOpenCamera').onclick = () => document.getElementById('cameraCapturePicker').click();
+    document.getElementById('btnPickFiles').onclick = () => {
+      document.getElementById('fileFolderPicker').click();
+    };
+    document.getElementById('btnOpenCamera').onclick = () => {
+      document.getElementById('cameraCapturePicker').click();
+    };
 
     const onFilesChosen = async (e) => {
       const files = Array.from(e.target.files || []);
