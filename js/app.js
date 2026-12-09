@@ -1,24 +1,25 @@
 import {
   getContacts, saveContact, removeContact,
+  getFocusedPeerId, setFocusedPeerId,
   saveMessageRecord, updateMessageTick, markOutgoingReadForPeer,
-  getMessagesForPeer, clearMessagesForPeer,
-  getRetentionDays, setRetentionDays, enforceRetentionAndCap
+  getMessagesForPeer, clearMessagesForPeer, enforceRetentionAndCap
 } from './storage.js';
 import { VoxaRtcEngine, getMyDeviceId } from './crypto-rtc.js';
 import {
-  showToast, renderContactList, appendBubbleToStream, setBubbleTickUI,
-  formatBytes, copyImagesToClipboard
+  showToast, renderSessionsModalList, appendBubbleToStream,
+  setBubbleTickUI, setTransferProgressUI, formatBytes, copyImagesToClipboard
 } from './ui-chat.js';
 
 const MASTER_ACCESS_CODE = 'voxa2026';
-const UNLOCK_KEY = 'voxa_unlocked_modular_v1';
+const UNLOCK_KEY = 'voxa_unlocked_v2';
+const LARGE_FILE_THRESHOLD = 20 * 1024 * 1024; // > 20 MB stays in RAM only (cleared on browser close)
 
 let rtc = null;
 let activePeerId = null;
-let isDirectSingleChatMode = false;
 const onlinePeers = new Set();
 const unreadIncomingIds = new Map();
-const memoryLargeFileQueue = new Map(); // For >50MB files queued while offline
+const ramOnlyMessages = new Map(); // peerId -> Array of >20MB messages (auto-cleared on tab/browser close)
+const pendingSendQueue = new Map(); // peerId -> Array of unsent messages waiting for peer online
 
 const selectedRecords = new Map();
 let lightboxCurrentMsg = null;
@@ -31,12 +32,14 @@ window.addEventListener('DOMContentLoaded', () => {
   const myId = getMyDeviceId();
   document.getElementById('lblMyDeviceId').textContent = myId;
   document.getElementById('modalMyId').textContent = myId;
+  document.getElementById('emptyMyId').textContent = myId;
+
+  enforceRetentionAndCap().catch(() => {});
 
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('/sw.js').catch(() => {});
   }
 
-  // Keep chat stream scrolled above mobile keyboard whenever keyboard opens
   if (window.visualViewport) {
     window.visualViewport.addEventListener('resize', () => {
       const stream = document.getElementById('chatStream');
@@ -55,7 +58,7 @@ window.addEventListener('DOMContentLoaded', () => {
         document.getElementById('accessModal').classList.add('hidden');
         bootApp(params);
       } else {
-        showToast('Wrong Passcode');
+        showToast('Wrong passcode');
       }
     };
     return;
@@ -68,11 +71,11 @@ function bootApp(params) {
   const addId = (params.get('add') || '').trim().toUpperCase();
   const addPin = (params.get('pin') || '').trim();
   const addName = (params.get('name') || '').trim();
-  isDirectSingleChatMode = params.get('direct') === '1';
 
   if (addId && addPin.length >= 4 && addId !== getMyDeviceId()) {
     saveContact(addId, { name: addName || addId, pin: addPin, lastTs: Date.now(), unread: 0 });
-    if (!isDirectSingleChatMode) history.replaceState({}, '', '/');
+    setFocusedPeerId(addId);
+    history.replaceState({}, '', '/');
   }
 
   rtc = new VoxaRtcEngine({
@@ -82,37 +85,19 @@ function bootApp(params) {
     onPeerStatusChanged: async (peerId, isOnline) => {
       if (isOnline) {
         onlinePeers.add(peerId);
-        // Flush ALL queued offline messages AND offline photos/files from IndexedDB
-        const msgs = await getMessagesForPeer(peerId);
-        for (const m of msgs) {
-          if (m.dir === 'out' && (m.tick || 1) === 1) {
-            if (m.kind === 'text') {
-              await rtc.sendEncryptedText(peerId, m);
-            } else if (m.kind === 'file' && m.blob) {
-              await rtc.sendEncryptedFile(peerId, m, null);
-            }
-          }
-        }
-        // Flush any >50MB files held in RAM queue
-        const bigQueue = memoryLargeFileQueue.get(peerId) || [];
-        while (bigQueue.length > 0) {
-          const item = bigQueue.shift();
-          await rtc.sendEncryptedFile(peerId, item, null);
-        }
-
+        await flushQueuedForPeer(peerId);
         if (activePeerId === peerId && document.visibilityState === 'visible') {
           flushReadReceiptsForActiveChat();
         }
       } else {
         onlinePeers.delete(peerId);
       }
-      refreshHomeUI();
-      updateActiveChatHeader();
+      if (activePeerId === peerId) updateActiveChatHeader();
+      renderSessionsModalList(onlinePeers, switchToSession);
     },
     onIncomingPairRequest: (remoteDevId, decideCb) => {
       const modal = document.getElementById('approvalModal');
-      document.getElementById('approvalMessage').textContent =
-        `Security Check: Device [${remoteDevId}] wants to pair. Enter your Secret PIN to verify.`;
+      document.getElementById('approvalMessage').textContent = `Device [${remoteDevId}] wants to pair.`;
       modal.classList.remove('hidden');
 
       document.getElementById('btnBlockPeer').onclick = () => {
@@ -120,11 +105,14 @@ function bootApp(params) {
         decideCb(false);
       };
       document.getElementById('btnAllowPeer').onclick = () => {
-        const pin = prompt('Enter shared Secret PIN:');
+        const pin = prompt('Enter shared PIN (4+ chars):');
         if (!pin || pin.length < 4) return showToast('PIN must be 4+ chars');
         modal.classList.add('hidden');
+        saveContact(remoteDevId, { name: remoteDevId, pin: pin.trim(), lastTs: Date.now(), unread: 0 });
+        if (!getFocusedPeerId()) {
+          switchToSession(remoteDevId);
+        }
         decideCb(true, pin.trim(), remoteDevId);
-        refreshHomeUI();
       };
     },
     onIncomingText: async (peerId, pkt) => {
@@ -144,19 +132,26 @@ function bootApp(params) {
       } else {
         if (!unreadIncomingIds.has(peerId)) unreadIncomingIds.set(peerId, new Set());
         unreadIncomingIds.get(peerId).add(pkt.id);
-        showToast(`Message from ${getContacts()[peerId]?.name || peerId}`);
+        showToast(`${getContacts()[peerId]?.name || peerId}: ${pkt.text.slice(0, 28)}`);
       }
-      refreshHomeUI();
     },
     onIncomingFile: async (peerId, pkt) => {
+      const isLargeRamOnly = (pkt.size || 0) > LARGE_FILE_THRESHOLD;
       const msg = {
-        id: pkt.id, peerId, kind: 'file', name: pkt.name, size: pkt.size, mime: pkt.mime, blob: pkt.blob, dir: 'in', ts: pkt.ts
+        id: pkt.id, peerId, kind: 'file', name: pkt.name, size: pkt.size,
+        mime: pkt.mime, blob: pkt.blob, dir: 'in', ts: pkt.ts, ramOnly: isLargeRamOnly
       };
-      await saveMessageRecord(msg);
-      const isViewing = (activePeerId === peerId && document.visibilityState === 'visible');
 
+      if (isLargeRamOnly) {
+        if (!ramOnlyMessages.has(peerId)) ramOnlyMessages.set(peerId, []);
+        ramOnlyMessages.get(peerId).push(msg);
+      } else {
+        await saveMessageRecord(msg);
+      }
+
+      const isViewing = (activePeerId === peerId && document.visibilityState === 'visible');
       saveContact(peerId, {
-        lastMsg: pkt.mime.startsWith('image/') ? '📷 Photo' : (pkt.mime.startsWith('video/') ? '🎥 Video' : `📎 ${pkt.name}`),
+        lastMsg: pkt.mime.startsWith('image/') ? 'Photo' : (pkt.mime.startsWith('video/') ? 'Video' : pkt.name),
         lastTs: pkt.ts,
         unread: isViewing ? 0 : ((getContacts()[peerId]?.unread || 0) + 1)
       });
@@ -167,9 +162,8 @@ function bootApp(params) {
       } else {
         if (!unreadIncomingIds.has(peerId)) unreadIncomingIds.set(peerId, new Set());
         unreadIncomingIds.get(peerId).add(pkt.id);
-        showToast(`Media received from ${getContacts()[peerId]?.name || peerId}`);
+        showToast(`File from ${getContacts()[peerId]?.name || peerId}`);
       }
-      refreshHomeUI();
     },
     onMessageDelivered: async (peerId, msgId) => {
       await updateMessageTick(msgId, 2);
@@ -182,21 +176,21 @@ function bootApp(params) {
       }
     },
     onPinError: (peerId) => {
-      showToast(`Security Alert: Invalid PIN from ${peerId}`);
+      showToast(`PIN mismatch: ${peerId}`);
     },
     onIncomingCall: (callerDevId, callObj) => {
       incomingCall = callObj;
       const wantVideo = callObj.metadata?.video !== false;
       const name = getContacts()[callerDevId]?.name || callerDevId;
       document.getElementById('incomingCallerName').textContent = name;
-      document.getElementById('incomingCallMode').textContent = wantVideo ? 'Incoming Video Call' : 'Incoming Voice Call';
+      document.getElementById('incomingCallMode').textContent = wantVideo ? 'Video Call' : 'Voice Call';
       document.getElementById('incomingCallBanner').style.display = 'flex';
       startRingtone();
     },
     onCallSignal: (_, action) => {
       if (action === 'end' || action === 'decline') {
         cleanupCallUI(false);
-        showToast(action === 'decline' ? 'Call declined' : 'Call ended');
+        showToast(action === 'decline' ? 'Declined' : 'Call ended');
       }
     }
   });
@@ -204,15 +198,72 @@ function bootApp(params) {
   rtc.start();
   setupUIEvents();
   setupVoiceMic();
-  refreshHomeUI();
 
-  if (isDirectSingleChatMode) {
-    const targetPeer = addId || Object.keys(getContacts())[0];
-    if (targetPeer) {
-      document.getElementById('btnBackHome').classList.add('hidden');
-      openChatScreen(targetPeer);
+  const initialPeer = getFocusedPeerId();
+  if (initialPeer) {
+    loadFocusedSession(initialPeer);
+  } else {
+    showEmptySessionState();
+  }
+}
+
+async function flushQueuedForPeer(peerId) {
+  const dbMsgs = await getMessagesForPeer(peerId);
+  for (const m of dbMsgs) {
+    if (m.dir === 'out' && (m.tick || 1) === 1) {
+      if (m.kind === 'text') await rtc.sendEncryptedText(peerId, m);
+      else if (m.kind === 'file' && m.blob) {
+        await rtc.sendEncryptedFile(peerId, m, (pct) => setTransferProgressUI(m.id, pct));
+      }
     }
   }
+  const q = pendingSendQueue.get(peerId) || [];
+  while (q.length > 0) {
+    const item = q.shift();
+    if (item.kind === 'text') await rtc.sendEncryptedText(peerId, item);
+    else if (item.kind === 'file' && item.blob) {
+      await rtc.sendEncryptedFile(peerId, item, (pct) => setTransferProgressUI(item.id, pct));
+    }
+  }
+}
+
+function showEmptySessionState() {
+  activePeerId = null;
+  document.getElementById('chatPeerName').textContent = 'No Session';
+  document.getElementById('chatAvatarLetter').textContent = 'V';
+  document.getElementById('chatOnlineDot').className = 'status-dot';
+  document.getElementById('chatStream').innerHTML = '';
+  document.getElementById('composerDock').classList.add('hidden');
+  document.getElementById('emptySessionState').classList.remove('hidden');
+}
+
+async function loadFocusedSession(peerId) {
+  clearAllSelections();
+  activePeerId = peerId;
+  setFocusedPeerId(peerId);
+  saveContact(peerId, { unread: 0 });
+
+  document.getElementById('emptySessionState').classList.add('hidden');
+  document.getElementById('composerDock').classList.remove('hidden');
+  updateActiveChatHeader();
+
+  const stream = document.getElementById('chatStream');
+  stream.innerHTML = '';
+
+  const diskMsgs = await getMessagesForPeer(peerId);
+  const memMsgs = ramOnlyMessages.get(peerId) || [];
+  const merged = [...diskMsgs, ...memMsgs].sort((a, b) => a.ts - b.ts);
+  merged.forEach((m) => appendBubbleToStream(m, bubbleHandlers));
+
+  flushReadReceiptsForActiveChat();
+  rtc.connectToDevice(peerId);
+}
+
+async function switchToSession(peerId) {
+  document.getElementById('sessionsModal').classList.add('hidden');
+  if (!peerId || peerId === activePeerId) return;
+  stopVoiceMic();
+  await loadFocusedSession(peerId);
 }
 
 const bubbleHandlers = {
@@ -240,11 +291,9 @@ function updateSelectionBarUI() {
   }
   bar.classList.remove('hidden');
   document.getElementById('lblSelectedCount').textContent = `${selectedRecords.size} selected`;
-
   const items = Array.from(selectedRecords.values()).map((x) => x.msg);
   const photoCount = items.filter((m) => m.kind === 'file' && (m.mime || '').startsWith('image/')).length;
-  document.getElementById('lblCopyBtnText').textContent =
-    photoCount > 1 ? `Copy ${photoCount} Photos` : (photoCount === 1 ? 'Copy Photo' : 'Copy');
+  document.getElementById('lblCopyBtnText').textContent = photoCount > 1 ? `Copy (${photoCount})` : 'Copy';
 }
 
 function clearAllSelections() {
@@ -292,29 +341,6 @@ function closeMediaLightbox() {
   lightboxCurrentMsg = null;
 }
 
-function refreshHomeUI() {
-  if (isDirectSingleChatMode) return;
-  renderContactList(onlinePeers, (peerId) => openChatScreen(peerId));
-}
-
-async function openChatScreen(peerId) {
-  clearAllSelections();
-  activePeerId = peerId;
-  saveContact(peerId, { unread: 0 });
-  refreshHomeUI();
-
-  document.getElementById('homeScreen').classList.add('hidden');
-  document.getElementById('chatScreen').classList.remove('hidden');
-  updateActiveChatHeader();
-
-  const stream = document.getElementById('chatStream');
-  stream.innerHTML = '';
-  const history = await getMessagesForPeer(peerId);
-  history.forEach((m) => appendBubbleToStream(m, bubbleHandlers));
-
-  flushReadReceiptsForActiveChat();
-}
-
 function flushReadReceiptsForActiveChat() {
   if (!activePeerId || document.visibilityState !== 'visible') return;
   const set = unreadIncomingIds.get(activePeerId);
@@ -327,62 +353,51 @@ function flushReadReceiptsForActiveChat() {
 function updateActiveChatHeader() {
   if (!activePeerId) return;
   const c = getContacts()[activePeerId];
-  if (!c) return;
+  if (!c) { showEmptySessionState(); return; }
   const isOnline = onlinePeers.has(activePeerId);
   document.getElementById('chatAvatarLetter').textContent = (c.name || c.peerId).charAt(0).toUpperCase();
   document.getElementById('chatPeerName').textContent = c.name || c.peerId;
-  const sub = document.getElementById('chatPeerSub');
-  sub.textContent = isOnline ? 'online • encrypted' : `${c.peerId} • offline`;
-  sub.className = isOnline ? 'peer-sub online' : 'peer-sub';
-  document.getElementById('chatOnlineDot').className = isOnline ? 'status-dot online' : 'status-dot';
+  const dot = document.getElementById('chatOnlineDot');
+  dot.className = isOnline ? 'status-dot online' : 'status-dot';
 }
 
 function setupUIEvents() {
-  document.getElementById('btnCopyMyId').onclick = () => {
+  const copyMyId = () => {
     navigator.clipboard.writeText(getMyDeviceId());
-    showToast(`Copied ID: ${getMyDeviceId()}`);
+    showToast(`Copied: ${getMyDeviceId()}`);
   };
+  document.getElementById('chatPeerSub').onclick = copyMyId;
+  document.getElementById('btnCopyMyIdMenu').onclick = copyMyId;
 
-  const openAdd = () => document.getElementById('addDeviceModal').classList.remove('hidden');
+  const openAdd = () => {
+    document.getElementById('sessionsModal').classList.add('hidden');
+    document.getElementById('addDeviceModal').classList.remove('hidden');
+  };
   document.getElementById('btnOpenAddDevice').onclick = openAdd;
-  document.getElementById('fabNewChat').onclick = openAdd;
+  document.getElementById('btnEmptyConnect').onclick = openAdd;
+  document.getElementById('btnModalNewDevice').onclick = openAdd;
   document.getElementById('btnCancelAddDev').onclick = () => document.getElementById('addDeviceModal').classList.add('hidden');
-  document.getElementById('btnSaveAddDev').onclick = () => {
+
+  document.getElementById('btnSaveAddDev').onclick = async () => {
     const name = document.getElementById('inpContactName').value.trim();
     const targetId = document.getElementById('inpTargetDevId').value.trim().toUpperCase();
     const pin = document.getElementById('inpSharedPin').value.trim();
-    if (!targetId || pin.length < 4) return showToast('Enter Target Device ID & 4+ char PIN');
-    if (targetId === getMyDeviceId()) return showToast('Cannot pair with your own ID');
+    if (!targetId || pin.length < 4) return showToast('Enter ID & 4+ char PIN');
+    if (targetId === getMyDeviceId()) return showToast('Same Device ID');
 
     saveContact(targetId, { name: name || targetId, pin, lastTs: Date.now(), unread: 0 });
+    document.getElementById('inpContactName').value = '';
+    document.getElementById('inpTargetDevId').value = '';
+    document.getElementById('inpSharedPin').value = '';
     document.getElementById('addDeviceModal').classList.add('hidden');
-    rtc.connectToDevice(targetId);
-    refreshHomeUI();
-    openChatScreen(targetId);
+    await loadFocusedSession(targetId);
   };
 
-  document.getElementById('btnOpenSettings').onclick = async () => {
-    document.getElementById('selRetentionDays').value = String(getRetentionDays());
-    const used = await enforceRetentionAndCap();
-    document.getElementById('lblStorageUsage').textContent = `Used Cache: ${formatBytes(used)} / 100 MB`;
-    document.getElementById('settingsModal').classList.remove('hidden');
+  document.getElementById('btnOpenSessions').onclick = () => {
+    renderSessionsModalList(onlinePeers, switchToSession);
+    document.getElementById('sessionsModal').classList.remove('hidden');
   };
-  document.getElementById('btnCloseSettings').onclick = () => document.getElementById('settingsModal').classList.add('hidden');
-  document.getElementById('btnSaveSettings').onclick = async () => {
-    setRetentionDays(document.getElementById('selRetentionDays').value);
-    await enforceRetentionAndCap();
-    document.getElementById('settingsModal').classList.add('hidden');
-    showToast(`Retention set to ${getRetentionDays()} day(s)`);
-  };
-
-  document.getElementById('btnBackHome').onclick = () => {
-    clearAllSelections();
-    stopVoiceMic();
-    activePeerId = null;
-    document.getElementById('chatScreen').classList.add('hidden');
-    document.getElementById('homeScreen').classList.remove('hidden');
-    refreshHomeUI();
-  };
+  document.getElementById('btnCloseSessions').onclick = () => document.getElementById('sessionsModal').classList.add('hidden');
 
   const chatDd = document.getElementById('chatDropdown');
   document.getElementById('btnChatMenu').onclick = (e) => {
@@ -391,32 +406,28 @@ function setupUIEvents() {
   };
   document.body.onclick = () => chatDd.classList.add('hidden');
 
-  document.getElementById('btnSelectModeMenu').onclick = () => {
-    showToast('Tap & hold any photo or message to multi-select');
-  };
-
   document.getElementById('btnRenameContact').onclick = () => {
     if (!activePeerId) return;
     const cur = getContacts()[activePeerId]?.name || activePeerId;
-    const next = prompt('Rename device:', cur);
+    const next = prompt('Rename:', cur);
     if (next && next.trim()) {
       saveContact(activePeerId, { name: next.trim() });
       updateActiveChatHeader();
-      refreshHomeUI();
     }
   };
 
   document.getElementById('btnCopyMagicInvite').onclick = () => {
     if (!activePeerId) return;
     const c = getContacts()[activePeerId];
-    const url = `${location.origin}/?key=${encodeURIComponent(MASTER_ACCESS_CODE)}&add=${encodeURIComponent(getMyDeviceId())}&pin=${encodeURIComponent(c.pin)}&name=My+Device`;
+    const url = `${location.origin}/?key=${encodeURIComponent(MASTER_ACCESS_CODE)}&add=${encodeURIComponent(getMyDeviceId())}&pin=${encodeURIComponent(c.pin)}&name=Peer`;
     navigator.clipboard.writeText(url);
-    showToast('Magic Pair Link copied!');
+    showToast('Pair link copied');
   };
 
   document.getElementById('btnClearThisChat').onclick = async () => {
     if (!activePeerId) return;
     clearAllSelections();
+    ramOnlyMessages.delete(activePeerId);
     await clearMessagesForPeer(activePeerId);
     document.getElementById('chatStream').innerHTML = '';
     showToast('Chat cleared');
@@ -424,11 +435,15 @@ function setupUIEvents() {
 
   document.getElementById('btnUnpairContact').onclick = async () => {
     if (!activePeerId) return;
+    const target = activePeerId;
     clearAllSelections();
-    await clearMessagesForPeer(activePeerId);
-    removeContact(activePeerId);
-    document.getElementById('btnBackHome').click();
-    showToast('Device unpaired');
+    ramOnlyMessages.delete(target);
+    await clearMessagesForPeer(target);
+    removeContact(target);
+    const nextPeer = getFocusedPeerId();
+    if (nextPeer) await loadFocusedSession(nextPeer);
+    else showEmptySessionState();
+    showToast('Session removed');
   };
 
   document.getElementById('btnCancelCopy').onclick = clearAllSelections;
@@ -436,12 +451,10 @@ function setupUIEvents() {
     const items = Array.from(selectedRecords.values()).map((x) => x.msg);
     const photos = items.filter((m) => m.kind === 'file' && (m.mime || '').startsWith('image/'));
     const texts = items.filter((m) => m.kind === 'text').map((m) => m.text);
-
-    if (photos.length > 0) {
-      await copyImagesToClipboard(photos);
-    } else if (texts.length > 0) {
+    if (photos.length > 0) await copyImagesToClipboard(photos);
+    else if (texts.length > 0) {
       await navigator.clipboard.writeText(texts.join('\n'));
-      showToast('Copied text');
+      showToast('Copied');
     }
     clearAllSelections();
   };
@@ -451,13 +464,12 @@ function setupUIEvents() {
     if (lightboxCurrentMsg) copyImagesToClipboard([lightboxCurrentMsg]);
   };
 
-  // Keep keyboard open continuously when typing & sending
   const inp = document.getElementById('msgInput');
   inp.oninput = updateFabIcon;
   inp.onfocus = () => {
     setTimeout(() => {
       const stream = document.getElementById('chatStream');
-      stream.scrollTop = stream.scrollHeight;
+      if (stream) stream.scrollTop = stream.scrollHeight;
     }, 120);
   };
   inp.onkeydown = (e) => {
@@ -481,12 +493,6 @@ function setupUIEvents() {
   };
   document.getElementById('fileFolderPicker').onchange = onFilesChosen;
   document.getElementById('cameraCapturePicker').onchange = onFilesChosen;
-
-  window.receiveFileFromAndroid = async (base64, name, mime) => {
-    const res = await fetch(`data:${mime};base64,${base64}`);
-    const blob = await res.blob();
-    await sendFileMessage(new File([blob], name, { type: mime }));
-  };
 
   // Calls
   document.getElementById('btnVideoCall').onclick = () => initiateCall(true);
@@ -522,7 +528,7 @@ function setupUIEvents() {
 
 async function sendTextMessage(keepKeyboardOpen = true) {
   stopVoiceMic();
-  if (!activePeerId) return;
+  if (!activePeerId) return showToast('Connect a device first');
   const inp = document.getElementById('msgInput');
   const text = inp.value.trim();
   if (!text) return;
@@ -530,57 +536,56 @@ async function sendTextMessage(keepKeyboardOpen = true) {
   inp.value = '';
   voiceBuffer = '';
   updateFabIcon();
-  if (keepKeyboardOpen) inp.focus(); // Prevents mobile keyboard from closing after send
+  if (keepKeyboardOpen) inp.focus();
 
   const msg = {
     id: `m-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    peerId: activePeerId,
-    kind: 'text',
-    text,
-    dir: 'out',
-    ts: Date.now(),
-    tick: 1
+    peerId: activePeerId, kind: 'text', text, dir: 'out', ts: Date.now(), tick: 1
   };
 
   await saveMessageRecord(msg);
   saveContact(activePeerId, { lastMsg: text, lastTs: msg.ts });
   appendBubbleToStream(msg, bubbleHandlers);
-  refreshHomeUI();
 
-  await rtc.sendEncryptedText(activePeerId, msg);
+  const sent = await rtc.sendEncryptedText(activePeerId, msg);
+  if (!sent) {
+    if (!pendingSendQueue.has(activePeerId)) pendingSendQueue.set(activePeerId, []);
+    pendingSendQueue.get(activePeerId).push(msg);
+  }
 }
 
 async function sendFileMessage(file) {
-  if (!activePeerId) return;
+  if (!activePeerId) return showToast('Connect a device first');
   const mime = file.type || 'application/octet-stream';
+  const isLargeRamOnly = file.size > LARGE_FILE_THRESHOLD;
+
   const msg = {
     id: `f-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    peerId: activePeerId,
-    kind: 'file',
-    name: file.name,
-    size: file.size,
-    mime,
-    blob: file,
-    dir: 'out',
-    ts: Date.now(),
-    tick: 1
+    peerId: activePeerId, kind: 'file', name: file.name, size: file.size,
+    mime, blob: file, dir: 'out', ts: Date.now(), tick: 1, ramOnly: isLargeRamOnly
   };
 
-  await saveMessageRecord(msg);
+  if (isLargeRamOnly) {
+    if (!ramOnlyMessages.has(activePeerId)) ramOnlyMessages.set(activePeerId, []);
+    ramOnlyMessages.get(activePeerId).push(msg);
+  } else {
+    await saveMessageRecord(msg);
+  }
+
   saveContact(activePeerId, {
-    lastMsg: mime.startsWith('image/') ? '📷 Photo' : (mime.startsWith('video/') ? '🎥 Video' : `📎 ${file.name}`),
+    lastMsg: mime.startsWith('image/') ? 'Photo' : (mime.startsWith('video/') ? 'Video' : file.name),
     lastTs: msg.ts
   });
   appendBubbleToStream(msg, bubbleHandlers);
-  refreshHomeUI();
 
-  const sent = await rtc.sendEncryptedFile(activePeerId, msg, null);
+  const sent = await rtc.sendEncryptedFile(activePeerId, msg, (pct) => {
+    setTransferProgressUI(msg.id, pct);
+  });
+
   if (!sent) {
-    if (file.size > 50 * 1024 * 1024) {
-      if (!memoryLargeFileQueue.has(activePeerId)) memoryLargeFileQueue.set(activePeerId, []);
-      memoryLargeFileQueue.get(activePeerId).push(msg);
-    }
-    showToast('Queued — will auto-send as soon as device reconnects');
+    if (!pendingSendQueue.has(activePeerId)) pendingSendQueue.set(activePeerId, []);
+    pendingSendQueue.get(activePeerId).push(msg);
+    showToast('Queued until online');
   }
 }
 
@@ -642,7 +647,7 @@ function setupVoiceMic() {
 }
 
 function startVoiceMic() {
-  if (!recognition) return showToast('Voice typing not supported');
+  if (!recognition) return showToast('Voice unsupported');
   manualStop = false;
   voiceBuffer = document.getElementById('msgInput').value.trim();
   try { recognition.start(); } catch (_) {}
@@ -657,8 +662,8 @@ function stopVoiceMic() {
   updateFabIcon();
 }
 
-function startRingtone() {
-  stopRingtone();
+function playFallbackBeep() {
+  if (ringTimer) return;
   const play = () => {
     try {
       audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
@@ -676,7 +681,23 @@ function startRingtone() {
   ringTimer = setInterval(play, 2200);
 }
 
+function startRingtone() {
+  stopRingtone();
+  const audioEl = document.getElementById('ringtoneAudio');
+  if (audioEl) {
+    audioEl.currentTime = 0;
+    audioEl.play().catch(() => playFallbackBeep());
+  } else {
+    playFallbackBeep();
+  }
+}
+
 function stopRingtone() {
+  const audioEl = document.getElementById('ringtoneAudio');
+  if (audioEl) {
+    audioEl.pause();
+    audioEl.currentTime = 0;
+  }
   if (ringTimer) { clearInterval(ringTimer); ringTimer = null; }
 }
 
@@ -687,7 +708,7 @@ function startCallTimer() {
     callSeconds++;
     const mins = String(Math.floor(callSeconds / 60)).padStart(2, '0');
     const secs = String(callSeconds % 60).padStart(2, '0');
-    document.getElementById('callTimerLabel').textContent = `${mins}:${secs} • E2EE`;
+    document.getElementById('callTimerLabel').textContent = `${mins}:${secs}`;
   }, 1000);
 }
 
@@ -699,7 +720,7 @@ async function initiateCall(withVideo) {
     if (withVideo) {
       localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
       withVideo = false;
-    } else return showToast('Allow microphone access');
+    } else return showToast('Mic permission required');
   }
   openCallOverlay(withVideo, 'Ringing...');
   const call = rtc.startMediaCall(activePeerId, localStream, withVideo);
@@ -710,6 +731,10 @@ async function acceptCall() {
   stopRingtone();
   document.getElementById('incomingCallBanner').style.display = 'none';
   if (!incomingCall) return;
+  const callerId = incomingCall.metadata?.devId;
+  if (callerId && callerId !== activePeerId && getContacts()[callerId]) {
+    await loadFocusedSession(callerId);
+  }
   const wantVideo = incomingCall.metadata?.video !== false;
   try {
     localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: wantVideo });
@@ -734,7 +759,7 @@ function declineCall() {
 }
 
 function openCallOverlay(withVideo, label) {
-  document.getElementById('callPeerLabel').textContent = getContacts()[activePeerId]?.name || 'Voxa Call';
+  document.getElementById('callPeerLabel').textContent = getContacts()[activePeerId]?.name || 'Call';
   document.getElementById('callTimerLabel').textContent = label;
   document.getElementById('localVideo').srcObject = localStream;
   document.getElementById('localVideo').style.display = withVideo ? 'block' : 'none';
