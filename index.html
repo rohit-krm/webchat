@@ -16,7 +16,7 @@
 
   <div id="toastBox" class="toast-pill"></div>
 
-  <!-- VIEW 1: QR CREATE & SCAN SCREEN -->
+  <!-- QR CREATE & SCAN VIEW -->
   <div id="qrScreen" class="screen-view">
     <header class="top-bar">
       <div class="chat-peer-left">
@@ -51,7 +51,7 @@
     </div>
   </div>
 
-  <!-- VIEW 2: 1-TO-1 CONNECTED CHAT SCREEN -->
+  <!-- 1-TO-1 CONNECTED CHAT VIEW -->
   <div id="chatScreen" class="screen-view hidden">
     <div id="copyBar" class="copy-bar hidden">
       <div class="copy-bar-left">
@@ -67,7 +67,7 @@
     </div>
 
     <header class="top-bar">
-      <div id="btnEditPeerName" class="chat-peer-left" title="Tap to rename" style="cursor:pointer;">
+      <div id="btnEditPeerName" class="chat-peer-left" title="Rename" style="cursor:pointer;">
         <div class="avatar">
           <span id="peerAvatarLetter">B</span>
           <span id="chatOnlineDot" class="status-dot"></span>
@@ -91,11 +91,11 @@
       </div>
     </header>
 
-    <!-- View-Only QR Modal When Connected (Close 'X' in corner, No Scan option) -->
+    <!-- View-Only QR Modal When Connected -->
     <div id="connectedQrModal" class="modal-backdrop hidden">
       <div class="modal-box" style="text-align:center; position:relative;">
         <button id="btnCloseConnectedQr" class="corner-close-btn" title="Close">✕</button>
-        <h2>Room QR</h2>
+        <h2>QR</h2>
         <div id="connectedQrContainer" class="qr-canvas-box" style="margin:14px auto;"></div>
         <button id="btnCopyConnectedLink" class="mini-pill-btn" style="width:100%;">Copy Link</button>
       </div>
@@ -162,7 +162,7 @@
     </div>
   </div>
 
-  <!-- Passcode Modal (Saved in localStorage once entered) -->
+  <!-- Passcode Modal -->
   <div id="accessModal" class="modal-backdrop hidden">
     <div class="modal-box">
       <h2>Passcode</h2>
@@ -171,11 +171,11 @@
     </div>
   </div>
 
-  <!-- Rename Dialog Modal -->
+  <!-- Rename Modal -->
   <div id="renameModal" class="modal-backdrop hidden">
     <div class="modal-box">
       <h2>Name</h2>
-      <input type="text" id="inpPeerName" class="inp" placeholder="Device name" style="margin-top:10px;" />
+      <input type="text" id="inpPeerName" class="inp" placeholder="Name" style="margin-top:10px;" />
       <div class="modal-row">
         <button id="btnCancelRename" class="btn-sec">Cancel</button>
         <button id="btnSaveRename" class="btn-primary">Save</button>
@@ -183,7 +183,7 @@
     </div>
   </div>
 
-  <!-- >100MB File Passcode Prompt Modal -->
+  <!-- >100MB File Passcode Modal -->
   <div id="largeFileAuthModal" class="modal-backdrop hidden">
     <div class="modal-box">
       <h2>Passcode (&gt;100 MB)</h2>
@@ -197,6 +197,6 @@
 
 </div>
 
-<script type="module" src="/js/app.js"></script>
+<script src="/app.js"></script>
 </body>
 </html>
