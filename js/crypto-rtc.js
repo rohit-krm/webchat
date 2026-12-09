@@ -1,7 +1,7 @@
 import { getContacts, saveContact } from './storage.js';
 
-const DEV_ID_KEY = 'voxa_my_device_id_v1';
-const CHUNK_SIZE = 64 * 1024; // 64KB binary chunks for crash-free transfers
+const DEV_ID_KEY = 'voxa_my_device_id_v2';
+const CHUNK_SIZE = 64 * 1024; // 64KB chunks for fast LAN/WAN transfer
 
 export function getMyDeviceId() {
   let id = localStorage.getItem(DEV_ID_KEY);
@@ -42,23 +42,22 @@ export class VoxaRtcEngine {
     this.myId = getMyDeviceId();
     this.cb = callbacks;
     this.peer = null;
-    this.connections = new Map(); // remoteDevId -> DataConnection
-    this.verifiedPeers = new Set(); // remoteDevIds that passed AES challenge
-    this.incomingBuffers = new Map(); // fileId -> { chunks: [], received: 0, total: 0, meta }
+    this.connections = new Map(); // remoteDevId -> DataConnection (max 1 active conn per 1-to-1 session)
+    this.verifiedPeers = new Set();
+    this.incomingBuffers = new Map();
     this.reconnectTimer = null;
   }
 
   start() {
     this._createPeer(false);
 
-    // Instant Wake-Up Auto-Reconnect after sleep/idle
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') this.wakeAndHealAll();
     });
     window.addEventListener('focus', () => this.wakeAndHealAll());
     window.addEventListener('online', () => this.wakeAndHealAll());
 
-    this.reconnectTimer = setInterval(() => this.dialAllSavedContacts(), 3500);
+    this.reconnectTimer = setInterval(() => this.dialAllSavedContacts(), 3000);
   }
 
   wakeAndHealAll() {
@@ -96,13 +95,22 @@ export class VoxaRtcEngine {
 
     this.peer.on('connection', (conn) => {
       const remoteDevId = conn.metadata?.devId;
-      if (!remoteDevId) { conn.close(); return; }
+      if (!remoteDevId || remoteDevId === this.myId) {
+        conn.close();
+        return;
+      }
+
+      // Strict 1-to-1 Room Lock: Max 2 devices per session (self + 1 verified remote peer)
+      const existing = this.connections.get(remoteDevId);
+      if (existing && existing.open && this.verifiedPeers.has(remoteDevId)) {
+        conn.close();
+        return;
+      }
 
       const contacts = getContacts();
       if (contacts[remoteDevId]) {
         this._bindConnection(conn, remoteDevId);
       } else {
-        // Ask user approval for new unknown Device ID
         this.cb.onIncomingPairRequest(remoteDevId, (allowed, pin, nickname) => {
           if (!allowed) { conn.close(); return; }
           saveContact(remoteDevId, { name: nickname || remoteDevId, pin, lastTs: Date.now() });
@@ -112,7 +120,7 @@ export class VoxaRtcEngine {
     });
 
     this.peer.on('call', (mediaCall) => {
-      const callerDevId = mediaCall.metadata?.devId || 'Unknown';
+      const callerDevId = mediaCall.metadata?.devId || '';
       if (!this.verifiedPeers.has(callerDevId)) {
         mediaCall.close();
         return;
@@ -145,6 +153,11 @@ export class VoxaRtcEngine {
 
   connectToDevice(remoteDevId) {
     if (!this.peer || this.peer.disconnected || this.peer.destroyed) return;
+    if (remoteDevId === this.myId) return;
+
+    const existing = this.connections.get(remoteDevId);
+    if (existing && existing.open && this.verifiedPeers.has(remoteDevId)) return;
+
     const targetPeerId = `voxa-${remoteDevId}`;
     try {
       const conn = this.peer.connect(targetPeerId, {
@@ -158,7 +171,7 @@ export class VoxaRtcEngine {
   async _bindConnection(conn, remoteDevId) {
     conn.on('open', async () => {
       const contact = getContacts()[remoteDevId];
-      if (!contact || !contact.pin) return;
+      if (!contact || !contact.pin) { conn.close(); return; }
       const key = await deriveSharedAesKey(this.myId, remoteDevId, contact.pin);
       const challenge = await encryptPayload(key, new TextEncoder().encode(`AUTH_${this.myId}`));
       conn.send({ type: 'auth', devId: this.myId, iv: challenge.iv, data: challenge.data });
@@ -166,10 +179,9 @@ export class VoxaRtcEngine {
 
     conn.on('data', async (pkt) => {
       const contact = getContacts()[remoteDevId];
-      if (!contact || !contact.pin) return;
+      if (!contact || !contact.pin) { conn.close(); return; }
       const key = await deriveSharedAesKey(this.myId, remoteDevId, contact.pin);
 
-      // Unencrypted control ACKs (contain only message IDs, zero content)
       if (pkt.type === 'ack_delivered') {
         this.cb.onMessageDelivered(remoteDevId, pkt.msgId);
         return;
@@ -188,28 +200,38 @@ export class VoxaRtcEngine {
           const plain = await decryptPayload(key, pkt.iv, pkt.data);
           const str = new TextDecoder().decode(plain);
           if (str === `AUTH_${remoteDevId}`) {
+            // Lock this 1-to-1 session to this single verified connection
+            const prev = this.connections.get(remoteDevId);
+            if (prev && prev !== conn && prev.open) {
+              conn.close();
+              return;
+            }
             this.connections.set(remoteDevId, conn);
             this.verifiedPeers.add(remoteDevId);
             this.cb.onPeerStatusChanged(remoteDevId, true);
+
             if (!pkt.isAck) {
               const reply = await encryptPayload(key, new TextEncoder().encode(`AUTH_${this.myId}`));
               conn.send({ type: 'auth', devId: this.myId, iv: reply.iv, data: reply.data, isAck: true });
             }
+          } else {
+            conn.close();
           }
           return;
         }
 
-        if (!this.verifiedPeers.has(remoteDevId)) return;
+        if (!this.verifiedPeers.has(remoteDevId)) {
+          conn.close();
+          return;
+        }
 
         if (pkt.type === 'text') {
           const plain = await decryptPayload(key, pkt.iv, pkt.data);
           const text = new TextDecoder().decode(plain);
-          // Immediately confirm delivery (Double Grey Tick)
           conn.send({ type: 'ack_delivered', msgId: pkt.id });
           this.cb.onIncomingText(remoteDevId, { id: pkt.id, text, ts: pkt.ts });
         }
 
-        // 64KB Chunked File Assembly
         if (pkt.type === 'file_start') {
           this.incomingBuffers.set(pkt.id, {
             chunks: new Array(pkt.totalChunks),
@@ -238,6 +260,7 @@ export class VoxaRtcEngine {
         }
       } catch (_) {
         this.cb.onPinError(remoteDevId);
+        conn.close();
       }
     });
 
@@ -274,6 +297,8 @@ export class VoxaRtcEngine {
 
     const buffer = await fileObj.blob.arrayBuffer();
     const totalChunks = Math.max(1, Math.ceil(buffer.byteLength / CHUNK_SIZE));
+    const dc = conn.dataChannel;
+    if (dc) dc.bufferedAmountLowThreshold = 256 * 1024;
 
     conn.send({
       type: 'file_start',
@@ -286,6 +311,19 @@ export class VoxaRtcEngine {
     });
 
     for (let i = 0; i < totalChunks; i++) {
+      if (!this.isPeerOnline(remoteDevId)) return false;
+
+      // Flow control for maximum speed on same Wi-Fi/LAN without buffer overflow
+      if (dc && dc.bufferedAmount > 1024 * 1024) {
+        await new Promise((resolve) => {
+          const onLow = () => {
+            dc.removeEventListener('bufferedamountlow', onLow);
+            resolve();
+          };
+          dc.addEventListener('bufferedamountlow', onLow);
+        });
+      }
+
       const slice = buffer.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE);
       const enc = await encryptPayload(key, slice);
       conn.send({
@@ -296,8 +334,6 @@ export class VoxaRtcEngine {
         data: enc.data
       });
       if (onProgress) onProgress(Math.round(((i + 1) / totalChunks) * 100));
-      // Yield every 8 chunks so UI remains 60fps smooth
-      if (i % 8 === 7) await new Promise((r) => setTimeout(r, 10));
     }
     return true;
   }
