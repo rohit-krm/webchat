@@ -1,7 +1,7 @@
-import { getContacts, saveContact } from './storage.js';
+import { getPartner, savePartner } from './storage.js';
 
-const DEV_ID_KEY = 'voxa_my_device_id_v2';
-const CHUNK_SIZE = 64 * 1024; // 64KB chunks for fast LAN/WAN transfer
+const DEV_ID_KEY = 'voxa_my_device_id_v3';
+const CHUNK_SIZE = 64 * 1024;
 
 export function getMyDeviceId() {
   let id = localStorage.getItem(DEV_ID_KEY);
@@ -37,13 +37,13 @@ async function decryptPayload(key, ivArr, cipherBuf) {
   return crypto.subtle.decrypt({ name: 'AES-GCM', iv: new Uint8Array(ivArr) }, key, cipherBuf);
 }
 
-export class VoxaRtcEngine {
+export class VoxaSingleRtc {
   constructor(callbacks) {
     this.myId = getMyDeviceId();
     this.cb = callbacks;
     this.peer = null;
-    this.connections = new Map(); // remoteDevId -> DataConnection (max 1 active conn per 1-to-1 session)
-    this.verifiedPeers = new Set();
+    this.conn = null;
+    this.isVerified = false;
     this.incomingBuffers = new Map();
     this.reconnectTimer = null;
   }
@@ -52,15 +52,15 @@ export class VoxaRtcEngine {
     this._createPeer(false);
 
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') this.wakeAndHealAll();
+      if (document.visibilityState === 'visible') this.wakeAndHeal();
     });
-    window.addEventListener('focus', () => this.wakeAndHealAll());
-    window.addEventListener('online', () => this.wakeAndHealAll());
+    window.addEventListener('focus', () => this.wakeAndHeal());
+    window.addEventListener('online', () => this.wakeAndHeal());
 
-    this.reconnectTimer = setInterval(() => this.dialAllSavedContacts(), 3000);
+    this.reconnectTimer = setInterval(() => this.dialPartner(), 2500);
   }
 
-  wakeAndHealAll() {
+  wakeAndHeal() {
     if (!this.peer || this.peer.destroyed) {
       this._createPeer(false);
       return;
@@ -68,7 +68,7 @@ export class VoxaRtcEngine {
     if (this.peer.disconnected) {
       try { this.peer.reconnect(); } catch (_) {}
     }
-    this.dialAllSavedContacts();
+    this.dialPartner();
   }
 
   _createPeer(useTempSuffix) {
@@ -90,38 +90,43 @@ export class VoxaRtcEngine {
 
     this.peer.on('open', () => {
       this.cb.onNetworkState('Online');
-      this.dialAllSavedContacts();
+      this.dialPartner();
     });
 
-    this.peer.on('connection', (conn) => {
-      const remoteDevId = conn.metadata?.devId;
+    this.peer.on('connection', (incomingConn) => {
+      const remoteDevId = incomingConn.metadata?.devId;
       if (!remoteDevId || remoteDevId === this.myId) {
-        conn.close();
+        incomingConn.close();
         return;
       }
 
-      // Strict 1-to-1 Room Lock: Max 2 devices per session (self + 1 verified remote peer)
-      const existing = this.connections.get(remoteDevId);
-      if (existing && existing.open && this.verifiedPeers.has(remoteDevId)) {
-        conn.close();
+      // Strict 1-to-1 Room Lock: Maximum 2 devices in room (self + 1 partner)
+      if (this.conn && this.conn.open && this.isVerified) {
+        incomingConn.close();
         return;
       }
 
-      const contacts = getContacts();
-      if (contacts[remoteDevId]) {
-        this._bindConnection(conn, remoteDevId);
+      const partner = getPartner();
+      if (partner) {
+        // Reject anyone other than the paired 1-to-1 partner
+        if (partner.peerId !== remoteDevId) {
+          incomingConn.close();
+          return;
+        }
+        this._bindConnection(incomingConn, remoteDevId);
       } else {
-        this.cb.onIncomingPairRequest(remoteDevId, (allowed, pin, nickname) => {
-          if (!allowed) { conn.close(); return; }
-          saveContact(remoteDevId, { name: nickname || remoteDevId, pin, lastTs: Date.now() });
-          this._bindConnection(conn, remoteDevId);
+        this.cb.onIncomingPairRequest(remoteDevId, (allowed, pin) => {
+          if (!allowed) { incomingConn.close(); return; }
+          savePartner({ peerId: remoteDevId, name: remoteDevId, pin });
+          this._bindConnection(incomingConn, remoteDevId);
         });
       }
     });
 
     this.peer.on('call', (mediaCall) => {
+      const partner = getPartner();
       const callerDevId = mediaCall.metadata?.devId || '';
-      if (!this.verifiedPeers.has(callerDevId)) {
+      if (!this.isVerified || !partner || partner.peerId !== callerDevId) {
         mediaCall.close();
         return;
       }
@@ -136,62 +141,65 @@ export class VoxaRtcEngine {
     this.peer.on('error', (err) => {
       if (err.type === 'unavailable-id' && !useTempSuffix) {
         this._createPeer(true);
+        return;
       }
+      this.cb.onNetworkState('Offline');
     });
   }
 
-  dialAllSavedContacts() {
+  dialPartner() {
     if (!this.peer || this.peer.disconnected || this.peer.destroyed) return;
-    const contacts = getContacts();
-    Object.keys(contacts).forEach((remoteDevId) => {
-      const existing = this.connections.get(remoteDevId);
-      if (!existing || !existing.open) {
-        this.connectToDevice(remoteDevId);
-      }
-    });
-  }
+    const partner = getPartner();
+    if (!partner || !partner.peerId) return;
+    if (this.conn && this.conn.open) return;
 
-  connectToDevice(remoteDevId) {
-    if (!this.peer || this.peer.disconnected || this.peer.destroyed) return;
-    if (remoteDevId === this.myId) return;
-
-    const existing = this.connections.get(remoteDevId);
-    if (existing && existing.open && this.verifiedPeers.has(remoteDevId)) return;
-
-    const targetPeerId = `voxa-${remoteDevId}`;
     try {
-      const conn = this.peer.connect(targetPeerId, {
+      const c = this.peer.connect(`voxa-${partner.peerId}`, {
         reliable: true,
         metadata: { devId: this.myId }
       });
-      this._bindConnection(conn, remoteDevId);
+      this._bindConnection(c, partner.peerId);
     } catch (_) {}
   }
 
-  async _bindConnection(conn, remoteDevId) {
-    conn.on('open', async () => {
-      const contact = getContacts()[remoteDevId];
-      if (!contact || !contact.pin) { conn.close(); return; }
-      const key = await deriveSharedAesKey(this.myId, remoteDevId, contact.pin);
+  disconnectPartner() {
+    this.isVerified = false;
+    if (this.conn) {
+      try { this.conn.close(); } catch (_) {}
+      this.conn = null;
+    }
+  }
+
+  async _bindConnection(c, remoteDevId) {
+    c.on('open', async () => {
+      const partner = getPartner();
+      if (!partner || partner.peerId !== remoteDevId || !partner.pin) {
+        c.close();
+        return;
+      }
+      const key = await deriveSharedAesKey(this.myId, remoteDevId, partner.pin);
       const challenge = await encryptPayload(key, new TextEncoder().encode(`AUTH_${this.myId}`));
-      conn.send({ type: 'auth', devId: this.myId, iv: challenge.iv, data: challenge.data });
+      c.send({ type: 'auth', devId: this.myId, iv: challenge.iv, data: challenge.data });
     });
 
-    conn.on('data', async (pkt) => {
-      const contact = getContacts()[remoteDevId];
-      if (!contact || !contact.pin) { conn.close(); return; }
-      const key = await deriveSharedAesKey(this.myId, remoteDevId, contact.pin);
+    c.on('data', async (pkt) => {
+      const partner = getPartner();
+      if (!partner || partner.peerId !== remoteDevId || !partner.pin) {
+        c.close();
+        return;
+      }
+      const key = await deriveSharedAesKey(this.myId, remoteDevId, partner.pin);
 
       if (pkt.type === 'ack_delivered') {
-        this.cb.onMessageDelivered(remoteDevId, pkt.msgId);
+        this.cb.onMessageDelivered(pkt.msgId);
         return;
       }
       if (pkt.type === 'ack_read') {
-        this.cb.onMessagesRead(remoteDevId, pkt.msgIds);
+        this.cb.onMessagesRead(pkt.msgIds);
         return;
       }
       if (pkt.type === 'call_ctrl') {
-        this.cb.onCallSignal(remoteDevId, pkt.action);
+        this.cb.onCallSignal(pkt.action);
         return;
       }
 
@@ -200,36 +208,34 @@ export class VoxaRtcEngine {
           const plain = await decryptPayload(key, pkt.iv, pkt.data);
           const str = new TextDecoder().decode(plain);
           if (str === `AUTH_${remoteDevId}`) {
-            // Lock this 1-to-1 session to this single verified connection
-            const prev = this.connections.get(remoteDevId);
-            if (prev && prev !== conn && prev.open) {
-              conn.close();
+            if (this.conn && this.conn !== c && this.conn.open && this.isVerified) {
+              c.close();
               return;
             }
-            this.connections.set(remoteDevId, conn);
-            this.verifiedPeers.add(remoteDevId);
-            this.cb.onPeerStatusChanged(remoteDevId, true);
+            this.conn = c;
+            this.isVerified = true;
+            this.cb.onPartnerStatusChanged(true);
 
             if (!pkt.isAck) {
               const reply = await encryptPayload(key, new TextEncoder().encode(`AUTH_${this.myId}`));
-              conn.send({ type: 'auth', devId: this.myId, iv: reply.iv, data: reply.data, isAck: true });
+              c.send({ type: 'auth', devId: this.myId, iv: reply.iv, data: reply.data, isAck: true });
             }
           } else {
-            conn.close();
+            c.close();
           }
           return;
         }
 
-        if (!this.verifiedPeers.has(remoteDevId)) {
-          conn.close();
+        if (!this.isVerified) {
+          c.close();
           return;
         }
 
         if (pkt.type === 'text') {
           const plain = await decryptPayload(key, pkt.iv, pkt.data);
           const text = new TextDecoder().decode(plain);
-          conn.send({ type: 'ack_delivered', msgId: pkt.id });
-          this.cb.onIncomingText(remoteDevId, { id: pkt.id, text, ts: pkt.ts });
+          c.send({ type: 'ack_delivered', msgId: pkt.id });
+          this.cb.onIncomingText({ id: pkt.id, text, ts: pkt.ts });
         }
 
         if (pkt.type === 'file_start') {
@@ -252,55 +258,51 @@ export class VoxaRtcEngine {
           if (entry.received === entry.total) {
             this.incomingBuffers.delete(pkt.id);
             const blob = new Blob(entry.chunks, { type: entry.mime });
-            conn.send({ type: 'ack_delivered', msgId: pkt.id });
-            this.cb.onIncomingFile(remoteDevId, {
+            c.send({ type: 'ack_delivered', msgId: pkt.id });
+            this.cb.onIncomingFile({
               id: pkt.id, name: entry.name, size: entry.size, mime: entry.mime, blob, ts: entry.ts
             });
           }
         }
       } catch (_) {
-        this.cb.onPinError(remoteDevId);
-        conn.close();
+        this.cb.onPinError();
+        c.close();
       }
     });
 
-    conn.on('close', () => {
-      if (this.connections.get(remoteDevId) === conn) {
-        this.connections.delete(remoteDevId);
-        this.verifiedPeers.delete(remoteDevId);
-        this.cb.onPeerStatusChanged(remoteDevId, false);
+    c.on('close', () => {
+      if (this.conn === c) {
+        this.conn = null;
+        this.isVerified = false;
+        this.cb.onPartnerStatusChanged(false);
       }
     });
   }
 
-  isPeerOnline(remoteDevId) {
-    const c = this.connections.get(remoteDevId);
-    return !!(c && c.open && this.verifiedPeers.has(remoteDevId));
+  isOnline() {
+    return !!(this.conn && this.conn.open && this.isVerified);
   }
 
-  async sendEncryptedText(remoteDevId, msgObj) {
-    if (!this.isPeerOnline(remoteDevId)) return false;
-    const contact = getContacts()[remoteDevId];
-    const key = await deriveSharedAesKey(this.myId, remoteDevId, contact.pin);
+  async sendEncryptedText(msgObj) {
+    if (!this.isOnline()) return false;
+    const partner = getPartner();
+    const key = await deriveSharedAesKey(this.myId, partner.peerId, partner.pin);
     const enc = await encryptPayload(key, new TextEncoder().encode(msgObj.text));
-    this.connections.get(remoteDevId).send({
-      type: 'text', id: msgObj.id, ts: msgObj.ts, iv: enc.iv, data: enc.data
-    });
+    this.conn.send({ type: 'text', id: msgObj.id, ts: msgObj.ts, iv: enc.iv, data: enc.data });
     return true;
   }
 
-  async sendEncryptedFile(remoteDevId, fileObj, onProgress) {
-    if (!this.isPeerOnline(remoteDevId)) return false;
-    const conn = this.connections.get(remoteDevId);
-    const contact = getContacts()[remoteDevId];
-    const key = await deriveSharedAesKey(this.myId, remoteDevId, contact.pin);
+  async sendEncryptedFile(fileObj, onProgress) {
+    if (!this.isOnline()) return false;
+    const partner = getPartner();
+    const key = await deriveSharedAesKey(this.myId, partner.peerId, partner.pin);
 
     const buffer = await fileObj.blob.arrayBuffer();
     const totalChunks = Math.max(1, Math.ceil(buffer.byteLength / CHUNK_SIZE));
-    const dc = conn.dataChannel;
+    const dc = this.conn.dataChannel;
     if (dc) dc.bufferedAmountLowThreshold = 256 * 1024;
 
-    conn.send({
+    this.conn.send({
       type: 'file_start',
       id: fileObj.id,
       name: fileObj.name,
@@ -311,9 +313,8 @@ export class VoxaRtcEngine {
     });
 
     for (let i = 0; i < totalChunks; i++) {
-      if (!this.isPeerOnline(remoteDevId)) return false;
+      if (!this.isOnline()) return false;
 
-      // Flow control for maximum speed on same Wi-Fi/LAN without buffer overflow
       if (dc && dc.bufferedAmount > 1024 * 1024) {
         await new Promise((resolve) => {
           const onLow = () => {
@@ -326,7 +327,7 @@ export class VoxaRtcEngine {
 
       const slice = buffer.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE);
       const enc = await encryptPayload(key, slice);
-      conn.send({
+      this.conn.send({
         type: 'file_chunk',
         id: fileObj.id,
         index: i,
@@ -338,19 +339,20 @@ export class VoxaRtcEngine {
     return true;
   }
 
-  sendReadAck(remoteDevId, msgIds) {
-    if (!this.isPeerOnline(remoteDevId) || !msgIds.length) return;
-    this.connections.get(remoteDevId).send({ type: 'ack_read', msgIds });
+  sendReadAck(msgIds) {
+    if (!this.isOnline() || !msgIds.length) return;
+    this.conn.send({ type: 'ack_read', msgIds });
   }
 
-  sendCallControl(remoteDevId, action) {
-    if (!this.isPeerOnline(remoteDevId)) return;
-    this.connections.get(remoteDevId).send({ type: 'call_ctrl', action });
+  sendCallControl(action) {
+    if (!this.isOnline()) return;
+    this.conn.send({ type: 'call_ctrl', action });
   }
 
-  startMediaCall(remoteDevId, stream, withVideo) {
-    if (!this.isPeerOnline(remoteDevId)) return null;
-    return this.peer.call(`voxa-${remoteDevId}`, stream, {
+  startMediaCall(stream, withVideo) {
+    if (!this.isOnline()) return null;
+    const partner = getPartner();
+    return this.peer.call(`voxa-${partner.peerId}`, stream, {
       metadata: { devId: this.myId, video: withVideo }
     });
   }
