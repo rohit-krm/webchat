@@ -7,7 +7,7 @@ import {
 import { VoxaRtcEngine, getMyDeviceId } from './crypto-rtc.js';
 import {
   showToast, renderSessionsModalList, appendBubbleToStream,
-  setBubbleTickUI, setTransferProgressUI, formatBytes, copyImagesToClipboard
+  setBubbleTickUI, setTransferProgressUI, copyImagesToClipboard
 } from './ui-chat.js';
 
 const MASTER_ACCESS_CODE = 'voxa2026';
@@ -18,8 +18,8 @@ let rtc = null;
 let activePeerId = null;
 const onlinePeers = new Set();
 const unreadIncomingIds = new Map();
-const ramOnlyMessages = new Map(); // peerId -> Array of >20MB messages (auto-cleared on tab/browser close)
-const pendingSendQueue = new Map(); // peerId -> Array of unsent messages waiting for peer online
+const ramOnlyMessages = new Map();
+const pendingSendQueue = new Map();
 
 const selectedRecords = new Map();
 let lightboxCurrentMsg = null;
@@ -97,7 +97,7 @@ function bootApp(params) {
     },
     onIncomingPairRequest: (remoteDevId, decideCb) => {
       const modal = document.getElementById('approvalModal');
-      document.getElementById('approvalMessage').textContent = `Device [${remoteDevId}] wants to pair.`;
+      document.getElementById('approvalMessage').textContent = `Device [${remoteDevId}] wants to connect.`;
       modal.classList.remove('hidden');
 
       document.getElementById('btnBlockPeer').onclick = () => {
@@ -233,7 +233,11 @@ function showEmptySessionState() {
   document.getElementById('chatAvatarLetter').textContent = 'V';
   document.getElementById('chatOnlineDot').className = 'status-dot';
   document.getElementById('chatStream').innerHTML = '';
+
+  // Hide composer & call controls until a session is connected/active
   document.getElementById('composerDock').classList.add('hidden');
+  document.getElementById('btnVideoCall').classList.add('hidden');
+  document.getElementById('btnAudioCall').classList.add('hidden');
   document.getElementById('emptySessionState').classList.remove('hidden');
 }
 
@@ -245,6 +249,8 @@ async function loadFocusedSession(peerId) {
 
   document.getElementById('emptySessionState').classList.add('hidden');
   document.getElementById('composerDock').classList.remove('hidden');
+  document.getElementById('btnVideoCall').classList.remove('hidden');
+  document.getElementById('btnAudioCall').classList.remove('hidden');
   updateActiveChatHeader();
 
   const stream = document.getElementById('chatStream');
@@ -567,7 +573,7 @@ async function sendFileMessage(file) {
 
   if (isLargeRamOnly) {
     if (!ramOnlyMessages.has(activePeerId)) ramOnlyMessages.set(activePeerId, []);
-    ramOnlyMessages.get(activePeerId).push(msg);
+    ramOnlyMessages.get(peerIdOrActive()).push(msg);
   } else {
     await saveMessageRecord(msg);
   }
@@ -587,6 +593,10 @@ async function sendFileMessage(file) {
     pendingSendQueue.get(activePeerId).push(msg);
     showToast('Queued until online');
   }
+}
+
+function peerIdOrActive() {
+  return activePeerId;
 }
 
 function updateFabIcon() {
