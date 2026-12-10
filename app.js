@@ -1,11 +1,12 @@
 /**
- * ZAP — WhatsApp-Style P2P Chat, 1GB Share, Multi-Image Copy & Live Speech-to-Text
+ * ZAP — WhatsApp-Style P2P Chat, Grouped Photo Albums, Individual Multi-Copy (Max 6) & Live Voice-to-Text
  */
 const MAX_FILE_SIZE = 1024 * 1024 * 1024; // 1 GB
 const MAX_CACHE_MEDIA_SIZE = 5 * 1024 * 1024; // 5 MB
 const MAX_DB_STORAGE = 20 * 1024 * 1024; // 20 MB
 const RETENTION_DAYS = 7;
-const CHUNK_SIZE = 64 * 1024; // 64 KB
+const CHUNK_SIZE = 32 * 1024; // 32 KB for ultra-reliable multi-file transfer
+const MAX_MULTI_COPY_IMAGES = 6;
 
 let peer = null;
 let conn = null;
@@ -19,7 +20,10 @@ let deferredPrompt = null;
 const messageMap = new Map();
 const selectedIds = new Set();
 let activeReply = null;
-let currentLightboxMsg = null;
+let currentLightboxList = [];
+let currentLightboxIndex = 0;
+let currentAlbumMsg = null;
+let contextTargetId = null;
 let typingTimeout = null;
 let isPartnerOnline = false;
 
@@ -56,7 +60,7 @@ function showToast(msg) {
     el.innerText = msg;
     el.classList.remove('hidden');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.add('hidden'), 2400);
+    toastTimer = setTimeout(() => el.classList.add('hidden'), 2600);
 }
 
 /**
@@ -157,7 +161,8 @@ async function cleanupOldMessages() {
 }
 
 async function saveMessageToDB(msgObj) {
-    if (msgObj.type === 'file' && msgObj.fileSize > MAX_CACHE_MEDIA_SIZE) return;
+    const totalSize = msgObj.size || msgObj.fileSize || 0;
+    if ((msgObj.type === 'file' || msgObj.type === 'album') && totalSize > MAX_CACHE_MEDIA_SIZE) return;
     if (!db) return;
     const tx = db.transaction("messages", "readwrite");
     tx.objectStore("messages").put(msgObj);
@@ -217,7 +222,6 @@ window.addEventListener('beforeunload', () => {
 function startCreateRoom() {
     localStorage.setItem('zap_paired', 'true');
     showChatScreen();
-    // Generate & display QR immediately (0ms wait)
     generateQR(myPeerId);
     openQRModal();
     bootPeerNetwork(false);
@@ -385,9 +389,10 @@ function startBidirectionalDialer() {
 /**
  * P2P DATA CHANNEL
  */
-let incomingFile = null;
+let incomingTransfer = null;
 let incomingChunks = [];
 let receivedBytes = 0;
+const incomingAlbums = new Map();
 
 function setupConnectionHandlers() {
     const activate = () => {
@@ -455,43 +460,85 @@ function setupConnectionHandlers() {
         }
 
         if (data.type === 'file-start') {
-            incomingFile = data;
+            incomingTransfer = data;
             incomingChunks = [];
             receivedBytes = 0;
-            showTransferProgress(data.name, 0);
+            const label = data.albumTotal > 1 ? `Photo ${data.albumIndex + 1}/${data.albumTotal}` : data.name;
+            showTransferProgress(label, 0);
             return;
         }
 
         if (data.type === 'file-chunk') {
             incomingChunks.push(data.chunk);
             receivedBytes += data.chunk.byteLength;
-            const pct = Math.min(100, Math.round((receivedBytes / incomingFile.fileSize) * 100));
-            showTransferProgress(incomingFile.name, pct);
+            if (incomingTransfer) {
+                const pct = Math.min(100, Math.round((receivedBytes / incomingTransfer.fileSize) * 100));
+                const label = incomingTransfer.albumTotal > 1
+                    ? `Photo ${incomingTransfer.albumIndex + 1}/${incomingTransfer.albumTotal}`
+                    : incomingTransfer.name;
+                showTransferProgress(label, pct);
+            }
             return;
         }
 
         if (data.type === 'file-end') {
+            if (!incomingTransfer) return;
+            const meta = incomingTransfer;
+            const blob = new Blob(incomingChunks, { type: meta.mimeType });
+            incomingTransfer = null;
+            incomingChunks = [];
+
+            if (meta.albumId && meta.albumTotal > 1) {
+                if (!incomingAlbums.has(meta.albumId)) {
+                    incomingAlbums.set(meta.albumId, {
+                        id: meta.albumId,
+                        sender: 'peer',
+                        type: 'album',
+                        caption: meta.caption || '',
+                        replyTo: meta.replyTo || null,
+                        timestamp: meta.timestamp,
+                        items: [],
+                        size: 0
+                    });
+                }
+                const album = incomingAlbums.get(meta.albumId);
+                album.items.push({
+                    fileName: meta.name,
+                    fileSize: meta.fileSize,
+                    mimeType: meta.mimeType,
+                    blob: blob
+                });
+                album.size += meta.fileSize;
+
+                if (album.items.length >= meta.albumTotal) {
+                    hideTransferProgress();
+                    incomingAlbums.delete(meta.albumId);
+                    messageMap.set(album.id, album);
+                    renderMessage(album, true);
+                    await saveMessageToDB(album);
+                    if (conn && conn.open) conn.send({ type: 'ack', id: album.id });
+                }
+                return;
+            }
+
             hideTransferProgress();
-            const blob = new Blob(incomingChunks, { type: incomingFile.mimeType });
             const msgObj = {
-                id: incomingFile.id,
+                id: meta.id,
                 sender: 'peer',
                 type: 'file',
-                fileName: incomingFile.name,
-                fileSize: incomingFile.fileSize,
-                mimeType: incomingFile.mimeType,
-                caption: incomingFile.caption || '',
-                replyTo: incomingFile.replyTo || null,
+                fileName: meta.name,
+                fileSize: meta.fileSize,
+                mimeType: meta.mimeType,
+                caption: meta.caption || '',
+                replyTo: meta.replyTo || null,
                 blob: blob,
-                timestamp: incomingFile.timestamp,
-                size: incomingFile.fileSize
+                timestamp: meta.timestamp,
+                size: meta.fileSize
             };
             messageMap.set(msgObj.id, msgObj);
             renderMessage(msgObj, true);
             await saveMessageToDB(msgObj);
             if (conn && conn.open) conn.send({ type: 'ack', id: msgObj.id });
-            incomingFile = null;
-            incomingChunks = [];
         }
     });
 
@@ -621,8 +668,10 @@ async function sendText() {
 }
 
 /**
- * SEND SINGLE OR MULTIPLE FILES (Up to 1GB each)
+ * RELIABLE MULTI-IMAGE GROUPING & SEQUENTIAL FILE STREAMING
  */
+let isSendingQueue = false;
+
 async function handleFileSelect(event) {
     const files = Array.from(event.target.files || []);
     event.target.value = '';
@@ -633,6 +682,20 @@ async function handleFileSelect(event) {
         return;
     }
 
+    if (isSendingQueue) {
+        showToast("Wait for current transfer");
+        return;
+    }
+
+    const validFiles = files.filter(f => {
+        if (f.size > MAX_FILE_SIZE) {
+            showToast(`${f.name} exceeds 1 GB`);
+            return false;
+        }
+        return true;
+    });
+    if (!validFiles.length) return;
+
     const input = document.getElementById('msg-input');
     const captionText = input.value.trim();
     if (captionText) {
@@ -642,14 +705,64 @@ async function handleFileSelect(event) {
     const replySnapshot = activeReply;
     cancelReply();
 
-    for (let i = 0; i < files.length; i++) {
-        const file = files[i];
-        if (file.size > MAX_FILE_SIZE) {
-            showToast(`${file.name} exceeds 1 GB`);
-            continue;
+    isSendingQueue = true;
+    try {
+        const imageFiles = validFiles.filter(f => f.type && f.type.startsWith('image/'));
+        const otherFiles = validFiles.filter(f => !f.type || !f.type.startsWith('image/'));
+
+        // 2+ images selected together -> Group into a single WhatsApp Album
+        if (imageFiles.length >= 2) {
+            const albumId = 'alb-' + Date.now() + '-' + Math.random().toString(36).substr(2, 5);
+            const timestamp = Date.now();
+            const totalSize = imageFiles.reduce((acc, f) => acc + f.size, 0);
+
+            const albumObj = {
+                id: albumId,
+                sender: 'me',
+                type: 'album',
+                caption: captionText,
+                replyTo: replySnapshot,
+                delivered: false,
+                timestamp: timestamp,
+                size: totalSize,
+                items: imageFiles.map(f => ({
+                    fileName: f.name,
+                    fileSize: f.size,
+                    mimeType: f.type,
+                    blob: f
+                }))
+            };
+
+            messageMap.set(albumObj.id, albumObj);
+            renderMessage(albumObj, true);
+            await saveMessageToDB(albumObj);
+
+            for (let i = 0; i < imageFiles.length; i++) {
+                await streamFileOverWebRTC(imageFiles[i], {
+                    id: `${albumId}-${i}`,
+                    albumId: albumId,
+                    albumIndex: i,
+                    albumTotal: imageFiles.length,
+                    caption: i === 0 ? captionText : '',
+                    replyTo: i === 0 ? replySnapshot : null,
+                    timestamp: timestamp
+                });
+            }
+        } else if (imageFiles.length === 1) {
+            await sendSingleFile(imageFiles[0], captionText, replySnapshot);
         }
-        const caption = (i === 0) ? captionText : '';
-        await sendSingleFile(file, caption, i === 0 ? replySnapshot : null);
+
+        // PDFs / Videos / Docs send individually
+        for (let i = 0; i < otherFiles.length; i++) {
+            const cap = (imageFiles.length === 0 && i === 0) ? captionText : '';
+            const rep = (imageFiles.length === 0 && i === 0) ? replySnapshot : null;
+            await sendSingleFile(otherFiles[i], cap, rep);
+        }
+    } catch (err) {
+        showToast("Transfer interrupted");
+    } finally {
+        isSendingQueue = false;
+        hideTransferProgress();
     }
 }
 
@@ -676,47 +789,72 @@ async function sendSingleFile(file, caption, replyTo) {
     renderMessage(msgObj, true);
     await saveMessageToDB(msgObj);
 
-    conn.send({
-        type: 'file-start',
+    await streamFileOverWebRTC(file, {
         id: msgId,
-        name: file.name,
-        fileSize: file.size,
-        mimeType: file.type,
         caption: caption,
         replyTo: replyTo,
         timestamp: timestamp
     });
+}
+
+async function streamFileOverWebRTC(file, meta) {
+    if (!conn || !conn.open) throw new Error("Disconnected");
+
+    conn.send({
+        type: 'file-start',
+        id: meta.id,
+        albumId: meta.albumId || null,
+        albumIndex: meta.albumIndex || 0,
+        albumTotal: meta.albumTotal || 1,
+        name: file.name,
+        fileSize: file.size,
+        mimeType: file.type,
+        caption: meta.caption || '',
+        replyTo: meta.replyTo || null,
+        timestamp: meta.timestamp
+    });
+
+    const label = meta.albumTotal > 1 ? `Photo ${meta.albumIndex + 1}/${meta.albumTotal}` : file.name;
+    showTransferProgress(label, 0);
 
     let offset = 0;
-    showTransferProgress(file.name, 0);
+    const dc = conn.dataChannel;
 
     while (offset < file.size) {
-        if (conn.dataChannel.bufferedAmount > 1024 * 1024) {
-            await new Promise(r => setTimeout(r, 50));
+        if (!conn || !conn.open) throw new Error("Connection lost");
+
+        if (dc && dc.bufferedAmount > 256 * 1024) {
+            await new Promise(r => setTimeout(r, 30));
             continue;
         }
+
         const slice = file.slice(offset, offset + CHUNK_SIZE);
         const buffer = await slice.arrayBuffer();
         conn.send({ type: 'file-chunk', chunk: buffer });
         offset += buffer.byteLength;
 
         const pct = Math.min(100, Math.round((offset / file.size) * 100));
-        showTransferProgress(file.name, pct);
+        showTransferProgress(label, pct);
     }
 
-    conn.send({ type: 'file-end', id: msgId });
-    hideTransferProgress();
+    while (dc && dc.bufferedAmount > 0 && conn && conn.open) {
+        await new Promise(r => setTimeout(r, 20));
+    }
+
+    conn.send({ type: 'file-end', id: meta.id });
+    await new Promise(r => setTimeout(r, 40));
 }
 
 /**
- * LONG-PRESS MULTI-SELECT & MULTI-IMAGE COPY
+ * MULTI-SELECT: HOLD (Mobile), CTRL+CLICK / RIGHT-CLICK (Laptop)
  */
-function attachLongPressHandlers(el, msgId) {
+function attachInteractionHandlers(el, msgId) {
     let pressTimer = null;
     let moved = false;
 
     const start = (e) => {
         if (e.target.closest('a, button, video')) return;
+        if (e.button && e.button !== 0) return;
         moved = false;
         pressTimer = setTimeout(() => {
             if (!moved) {
@@ -737,12 +875,67 @@ function attachLongPressHandlers(el, msgId) {
     el.addEventListener('mouseleave', cancel);
 
     el.addEventListener('click', (e) => {
-        if (selectedIds.size > 0) {
+        if (e.ctrlKey || e.metaKey || selectedIds.size > 0) {
             e.preventDefault();
             e.stopPropagation();
             toggleSelectMessage(msgId);
         }
     });
+
+    el.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        openContextMenu(e.clientX, e.clientY, msgId);
+    });
+}
+
+function openContextMenu(x, y, msgId) {
+    contextTargetId = msgId;
+    const msg = messageMap.get(msgId);
+    const menu = document.getElementById('context-menu');
+    const copyBtn = document.getElementById('ctx-copy-btn');
+    const dlBtn = document.getElementById('ctx-download-btn');
+
+    const isMedia = msg && (msg.type === 'file' || msg.type === 'album');
+    const isPdfOrDoc = msg && msg.type === 'file' && (!msg.mimeType || !msg.mimeType.startsWith('image/'));
+
+    copyBtn.style.display = isPdfOrDoc ? 'none' : 'flex';
+    dlBtn.style.display = isMedia ? 'flex' : 'none';
+
+    menu.classList.remove('hidden');
+    const rect = menu.getBoundingClientRect();
+    const left = Math.min(x, window.innerWidth - rect.width - 10);
+    const top = Math.min(y, window.innerHeight - rect.height - 10);
+    menu.style.left = `${Math.max(8, left)}px`;
+    menu.style.top = `${Math.max(8, top)}px`;
+}
+
+function closeContextMenu() {
+    document.getElementById('context-menu')?.classList.add('hidden');
+}
+
+function ctxAction(action) {
+    const id = contextTargetId;
+    closeContextMenu();
+    if (!id) return;
+
+    if (action === 'select') {
+        toggleSelectMessage(id);
+    } else if (action === 'copy') {
+        selectedIds.clear();
+        selectedIds.add(id);
+        copySelectedItems();
+    } else if (action === 'download') {
+        selectedIds.clear();
+        selectedIds.add(id);
+        downloadSelectedMedia();
+    } else if (action === 'reply') {
+        selectedIds.clear();
+        selectedIds.add(id);
+        replySelected();
+    } else if (action === 'delete') {
+        removeMessageLocal(id, true);
+    }
 }
 
 function toggleSelectMessage(msgId) {
@@ -786,14 +979,23 @@ function updateSelectionHeader() {
     document.getElementById('sel-reply-btn').style.display = single ? 'flex' : 'none';
     document.getElementById('quick-reactions').style.display = single ? 'flex' : 'none';
 
-    let hasFile = false;
+    let hasDownloadable = false;
+    let hasCopyable = false;
     selectedIds.forEach(id => {
         const m = messageMap.get(id);
-        if (m && m.type === 'file') hasFile = true;
+        if (!m) return;
+        if (m.type === 'file' || m.type === 'album') hasDownloadable = true;
+        if (m.type === 'text' || m.type === 'album' || (m.type === 'file' && m.mimeType && m.mimeType.startsWith('image/'))) {
+            hasCopyable = true;
+        }
     });
-    document.getElementById('sel-download-btn').style.display = hasFile ? 'flex' : 'none';
+    document.getElementById('sel-download-btn').style.display = hasDownloadable ? 'flex' : 'none';
+    document.getElementById('sel-copy-btn').style.display = hasCopyable ? 'flex' : 'none';
 }
 
+/**
+ * COPY MULTIPLE IMAGES SEPARATELY (NO MERGING, MAX 6 IMAGES)
+ */
 async function copySelectedItems() {
     if (selectedIds.size === 0) return;
 
@@ -802,33 +1004,64 @@ async function copySelectedItems() {
         .filter(Boolean)
         .sort((a, b) => a.timestamp - b.timestamp);
 
-    const imageMsgs = selectedMsgs.filter(m => m.type === 'file' && m.mimeType && m.mimeType.startsWith('image/'));
+    const imageBlobs = [];
+    selectedMsgs.forEach(m => {
+        if (m.type === 'file' && m.mimeType && m.mimeType.startsWith('image/') && m.blob) {
+            imageBlobs.push(m.blob);
+        } else if (m.type === 'album' && Array.isArray(m.items)) {
+            m.items.forEach(item => {
+                if (item.blob) imageBlobs.push(item.blob);
+            });
+        }
+    });
+
     const textMsgs = selectedMsgs.filter(m => m.type === 'text' || m.caption);
 
     try {
-        if (imageMsgs.length > 0 && navigator.clipboard && window.ClipboardItem) {
-            const pngBlobs = await Promise.all(imageMsgs.map(m => convertBlobToPng(m.blob)));
-
-            if (pngBlobs.length === 1) {
-                await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlobs[0] })]);
-                showToast("Image copied");
-            } else {
-                const stitchedBlob = await stitchImagesToGrid(pngBlobs);
-                await navigator.clipboard.write([new ClipboardItem({ 'image/png': stitchedBlob })]);
-                showToast(`${pngBlobs.length} images copied`);
+        if (imageBlobs.length > 0 && navigator.clipboard && window.ClipboardItem) {
+            const limitedBlobs = imageBlobs.slice(0, MAX_MULTI_COPY_IMAGES);
+            if (imageBlobs.length > MAX_MULTI_COPY_IMAGES) {
+                showToast(`Copying first ${MAX_MULTI_COPY_IMAGES} images`);
             }
+            await copyImagesSeparatelyToClipboard(limitedBlobs);
         } else if (textMsgs.length > 0) {
-            const combinedText = textMsgs.map(m => m.type === 'text' ? m.text : m.caption).join('\n');
+            const combinedText = textMsgs.map(m => m.type === 'text' ? m.text : m.caption).join('
+');
             await navigator.clipboard.writeText(combinedText);
             showToast(textMsgs.length > 1 ? `${textMsgs.length} messages copied` : "Copied");
         } else {
-            showToast("Nothing copyable selected");
+            showToast("Use Download for files");
         }
     } catch (err) {
-        showToast("Copy blocked by browser");
+        showToast("Clipboard blocked by browser");
     }
 
     exitSelectionMode();
+}
+
+async function copyImagesSeparatelyToClipboard(blobs) {
+    const pngBlobs = await Promise.all(blobs.map(b => convertBlobToPng(b)));
+
+    if (pngBlobs.length === 1) {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlobs[0] })]);
+        showToast("Image copied");
+        return;
+    }
+
+    try {
+        const items = pngBlobs.map(png => new ClipboardItem({ 'image/png': png }));
+        await navigator.clipboard.write(items);
+        showToast(`${pngBlobs.length} images copied separately`);
+        return;
+    } catch (multiErr) {
+        for (let i = 0; i < pngBlobs.length; i++) {
+            await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlobs[i] })]);
+            if (i < pngBlobs.length - 1) {
+                await new Promise(r => setTimeout(r, 140));
+            }
+        }
+        showToast(`${pngBlobs.length} images copied separately`);
+    }
 }
 
 function convertBlobToPng(blob) {
@@ -848,79 +1081,35 @@ function convertBlobToPng(blob) {
     });
 }
 
-function stitchImagesToGrid(pngBlobs) {
-    return new Promise(async (resolve) => {
-        const imgs = await Promise.all(pngBlobs.map(b => new Promise(res => {
-            const im = new Image();
-            const u = URL.createObjectURL(b);
-            im.onload = () => { URL.revokeObjectURL(u); res(im); };
-            im.src = u;
-        })));
-
-        const cols = imgs.length === 2 ? 2 : Math.ceil(Math.sqrt(imgs.length));
-        const rows = Math.ceil(imgs.length / cols);
-        const cellW = 800;
-        const gap = 12;
-
-        const rowHeights = [];
-        for (let r = 0; r < rows; r++) {
-            let maxH = 300;
-            for (let c = 0; c < cols; c++) {
-                const idx = r * cols + c;
-                if (imgs[idx]) {
-                    const scaledH = Math.round((imgs[idx].naturalHeight / imgs[idx].naturalWidth) * cellW);
-                    if (scaledH > maxH) maxH = Math.min(scaledH, 1200);
-                }
-            }
-            rowHeights.push(maxH);
-        }
-
-        const totalW = cols * cellW + (cols + 1) * gap;
-        const totalH = rowHeights.reduce((a, b) => a + b, 0) + (rows + 1) * gap;
-
-        const canvas = document.createElement('canvas');
-        canvas.width = totalW;
-        canvas.height = totalH;
-        const ctx = canvas.getContext('2d');
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, totalW, totalH);
-
-        let y = gap;
-        for (let r = 0; r < rows; r++) {
-            let x = gap;
-            for (let c = 0; c < cols; c++) {
-                const idx = r * cols + c;
-                if (imgs[idx]) {
-                    const im = imgs[idx];
-                    const ratio = Math.min(cellW / im.naturalWidth, rowHeights[r] / im.naturalHeight);
-                    const drawW = im.naturalWidth * ratio;
-                    const drawH = im.naturalHeight * ratio;
-                    ctx.drawImage(im, x + (cellW - drawW) / 2, y + (rowHeights[r] - drawH) / 2, drawW, drawH);
-                }
-                x += cellW + gap;
-            }
-            y += rowHeights[r] + gap;
-        }
-
-        canvas.toBlob(b => resolve(b), 'image/png');
-    });
-}
-
 function downloadSelectedMedia() {
+    let delay = 0;
     selectedIds.forEach(id => {
         const m = messageMap.get(id);
-        if (m && m.type === 'file' && m.blob) {
-            const url = URL.createObjectURL(m.blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = m.fileName || 'download';
-            document.body.appendChild(a);
-            a.click();
-            a.remove();
-            setTimeout(() => URL.revokeObjectURL(url), 1000);
+        if (!m) return;
+        if (m.type === 'file' && m.blob) {
+            setTimeout(() => triggerBlobDownload(m.blob, m.fileName), delay);
+            delay += 180;
+        } else if (m.type === 'album' && Array.isArray(m.items)) {
+            m.items.forEach(item => {
+                if (item.blob) {
+                    setTimeout(() => triggerBlobDownload(item.blob, item.fileName), delay);
+                    delay += 180;
+                }
+            });
         }
     });
     exitSelectionMode();
+}
+
+function triggerBlobDownload(blob, fileName) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName || 'download';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
 function deleteSelectedItems() {
@@ -940,6 +1129,72 @@ function removeMessageLocal(id, broadcast) {
 }
 
 /**
+ * ALBUM GALLERY VIEWER (Opens on tapping a grouped photo card)
+ */
+function openAlbumModal(albumId) {
+    if (selectedIds.size > 0) return;
+    const album = messageMap.get(albumId);
+    if (!album || !album.items) return;
+
+    currentAlbumMsg = album;
+    const totalMB = (album.size / (1024 * 1024)).toFixed(2);
+    document.getElementById('album-modal-title').innerText = `${album.items.length} Photos`;
+    document.getElementById('album-modal-sub').innerText = `${totalMB} MB`;
+
+    const grid = document.getElementById('album-grid-list');
+    grid.innerHTML = '';
+
+    album.items.forEach((item, idx) => {
+        const url = URL.createObjectURL(item.blob);
+        const sizeMB = (item.fileSize / (1024 * 1024)).toFixed(2);
+        const cell = document.createElement('div');
+        cell.className = 'relative aspect-square rounded-xl overflow-hidden bg-slate-900 border border-white/10 group cursor-pointer';
+        cell.innerHTML = `
+            <img src="${url}" class="w-full h-full object-cover" style="object-position: center 15%;">
+            <div class="absolute inset-x-0 bottom-0 p-2 bg-gradient-to-t from-black/85 to-transparent flex items-center justify-between text-white text-[11px]">
+                <span>${sizeMB} MB</span>
+                <button type="button" class="w-7 h-7 rounded-full bg-emerald-600 hover:bg-emerald-500 flex items-center justify-center">
+                    <i class="fa-solid fa-download text-[10px]"></i>
+                </button>
+            </div>
+        `;
+        cell.querySelector('img').onclick = () => openLightboxWithList(album.items, idx);
+        cell.querySelector('button').onclick = (e) => {
+            e.stopPropagation();
+            triggerBlobDownload(item.blob, item.fileName);
+        };
+        grid.appendChild(cell);
+    });
+
+    document.getElementById('album-modal').classList.remove('hidden');
+}
+
+function closeAlbumModal() {
+    document.getElementById('album-modal').classList.add('hidden');
+    document.getElementById('album-grid-list').innerHTML = '';
+    currentAlbumMsg = null;
+}
+
+async function copyCurrentAlbumSeparately() {
+    if (!currentAlbumMsg || !currentAlbumMsg.items) return;
+    const blobs = currentAlbumMsg.items.map(i => i.blob).slice(0, MAX_MULTI_COPY_IMAGES);
+    try {
+        await copyImagesSeparatelyToClipboard(blobs);
+    } catch (e) {
+        showToast("Clipboard blocked by browser");
+    }
+}
+
+function downloadCurrentAlbum() {
+    if (!currentAlbumMsg || !currentAlbumMsg.items) return;
+    let delay = 0;
+    currentAlbumMsg.items.forEach(item => {
+        setTimeout(() => triggerBlobDownload(item.blob, item.fileName), delay);
+        delay += 180;
+    });
+}
+
+/**
  * REPLY & REACTIONS
  */
 function replySelected() {
@@ -950,7 +1205,13 @@ function replySelected() {
     if (!msg) return;
 
     const senderName = msg.sender === 'me' ? 'You' : (document.getElementById('peer-name-display').innerText || 'Partner');
-    const preview = msg.type === 'text' ? msg.text : (msg.caption || `📎 ${msg.fileName}`);
+    let preview = '';
+    if (msg.type === 'text') preview = msg.text;
+    else if (msg.type === 'album') preview = msg.caption || `🖼️ ${msg.items.length} Photos`;
+    else {
+        const ext = (msg.fileName.split('.').pop() || 'FILE').toUpperCase();
+        preview = msg.caption || (msg.mimeType && msg.mimeType.startsWith('image/') ? '🖼️ Photo' : `📄 ${ext}`);
+    }
 
     activeReply = { id: msg.id, senderName, preview };
     document.getElementById('reply-sender').innerText = senderName;
@@ -993,58 +1254,114 @@ async function applyReactionLocal(id, emoji, broadcast) {
 }
 
 /**
- * FULL-SCREEN MEDIA LIGHTBOX
+ * FULL-SCREEN MEDIA LIGHTBOX (WhatsApp-style zoom/preview with Prev/Next navigation)
  */
 function openLightbox(msgId) {
     if (selectedIds.size > 0) return;
     const msg = messageMap.get(msgId);
     if (!msg || !msg.blob) return;
+    openLightboxWithList([{
+        blob: msg.blob,
+        fileName: msg.fileName,
+        fileSize: msg.fileSize,
+        mimeType: msg.mimeType
+    }], 0);
+}
 
-    currentLightboxMsg = msg;
-    const url = URL.createObjectURL(msg.blob);
-    const sizeMB = (msg.fileSize / (1024 * 1024)).toFixed(2);
+function openLightboxWithList(items, startIndex) {
+    currentLightboxList = items;
+    currentLightboxIndex = startIndex;
+    renderLightboxSlide();
+    document.getElementById('lightbox-modal').classList.remove('hidden');
+}
 
-    document.getElementById('lb-title').innerText = msg.fileName;
+function stepLightbox(delta) {
+    if (currentLightboxList.length <= 1) return;
+    currentLightboxIndex = (currentLightboxIndex + delta + currentLightboxList.length) % currentLightboxList.length;
+    renderLightboxSlide();
+}
+
+function renderLightboxSlide() {
+    const item = currentLightboxList[currentLightboxIndex];
+    if (!item) return;
+
+    const url = URL.createObjectURL(item.blob);
+    const sizeMB = (item.fileSize / (1024 * 1024)).toFixed(2);
+
+    const counterEl = document.getElementById('lb-counter');
+    if (currentLightboxList.length > 1) {
+        counterEl.innerText = `${currentLightboxIndex + 1} / ${currentLightboxList.length}`;
+        counterEl.classList.remove('hidden');
+    } else {
+        counterEl.classList.add('hidden');
+    }
+
     document.getElementById('lb-meta').innerText = `${sizeMB} MB`;
     const dlBtn = document.getElementById('lb-download-btn');
     dlBtn.href = url;
-    dlBtn.download = msg.fileName;
+    dlBtn.download = item.fileName || 'media';
 
     const copyBtn = document.getElementById('lb-copy-btn');
     const stage = document.getElementById('lb-stage');
     stage.innerHTML = '';
 
-    if (msg.mimeType && msg.mimeType.startsWith('image/')) {
-        copyBtn.style.display = 'flex';
-        stage.innerHTML = `<img src="${url}" class="max-w-full max-h-full object-contain rounded-lg shadow-2xl">`;
-    } else if (msg.mimeType && msg.mimeType.startsWith('video/')) {
-        copyBtn.style.display = 'none';
-        stage.innerHTML = `<video src="${url}" controls autoplay class="max-w-full max-h-full rounded-lg shadow-2xl"></video>`;
-    }
+    const navHTML = currentLightboxList.length > 1 ? `
+        <button type="button" onclick="event.stopPropagation(); stepLightbox(-1)" class="absolute left-3 w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center backdrop-blur-sm z-10">
+            <i class="fa-solid fa-chevron-left"></i>
+        </button>
+        <button type="button" onclick="event.stopPropagation(); stepLightbox(1)" class="absolute right-3 w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center backdrop-blur-sm z-10">
+            <i class="fa-solid fa-chevron-right"></i>
+        </button>
+    ` : '';
 
-    document.getElementById('lightbox-modal').classList.remove('hidden');
+    if (item.mimeType && item.mimeType.startsWith('image/')) {
+        copyBtn.style.display = 'flex';
+        stage.innerHTML = `${navHTML}<img src="${url}" class="max-w-full max-h-full object-contain rounded-lg shadow-2xl">`;
+    } else if (item.mimeType && item.mimeType.startsWith('video/')) {
+        copyBtn.style.display = 'none';
+        stage.innerHTML = `${navHTML}<video src="${url}" controls autoplay class="max-w-full max-h-full rounded-lg shadow-2xl"></video>`;
+    }
 }
 
 function closeLightbox() {
     document.getElementById('lightbox-modal').classList.add('hidden');
     document.getElementById('lb-stage').innerHTML = '';
-    currentLightboxMsg = null;
+    currentLightboxList = [];
 }
 
 async function copyLightboxImage() {
-    if (!currentLightboxMsg || !currentLightboxMsg.blob) return;
+    const item = currentLightboxList[currentLightboxIndex];
+    if (!item || !item.blob) return;
     try {
-        const pngBlob = await convertBlobToPng(currentLightboxMsg.blob);
+        const pngBlob = await convertBlobToPng(item.blob);
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })]);
         showToast("Image copied");
     } catch (e) {
-        showToast("Copy blocked by browser");
+        showToast("Clipboard blocked by browser");
     }
 }
 
 /**
- * UI MESSAGE RENDERING
+ * UI MESSAGE RENDERING (Uniform Square Previews, Grouped Albums, Compact PDFs without filenames)
  */
+function formatSize(bytes) {
+    if (bytes >= 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
+    return Math.max(1, Math.round(bytes / 1024)) + ' KB';
+}
+
+function openDocumentFile(msgId) {
+    if (selectedIds.size > 0) return;
+    const msg = messageMap.get(msgId);
+    if (!msg || !msg.blob) return;
+    const url = URL.createObjectURL(msg.blob);
+    // Open PDF/Doc directly in browser tab if supported, otherwise trigger download
+    if (msg.mimeType === 'application/pdf' || (msg.fileName && msg.fileName.toLowerCase().endsWith('.pdf'))) {
+        window.open(url, '_blank');
+    } else {
+        triggerBlobDownload(msg.blob, msg.fileName);
+    }
+}
+
 function renderMessage(msg, animateAndScroll) {
     const container = document.getElementById('messages-container');
     const isMe = msg.sender === 'me';
@@ -1054,8 +1371,10 @@ function renderMessage(msg, animateAndScroll) {
     wrapper.id = `msg-${msg.id}`;
     wrapper.className = `flex ${isMe ? 'justify-end' : 'justify-start'} p-0.5 transition-colors ${animateAndScroll ? 'msg-animate' : ''}`;
 
+    const isMediaCard = (msg.type === 'album') || (msg.type === 'file' && msg.mimeType && (msg.mimeType.startsWith('image/') || msg.mimeType.startsWith('video/')));
+
     const bubble = document.createElement('div');
-    bubble.className = `bubble-card max-w-[82%] rounded-2xl px-3 py-2 shadow-sm text-[14.5px] relative transition-colors ${
+    bubble.className = `bubble-card max-w-[85%] rounded-2xl ${isMediaCard ? 'p-1.5' : 'px-3 py-2'} shadow-sm text-[14.5px] relative transition-colors ${
         isMe ? 'bg-[#d9fdd3] text-slate-800 rounded-tr-sm' : 'bg-white text-slate-800 rounded-tl-sm'
     }`;
 
@@ -1070,74 +1389,136 @@ function renderMessage(msg, animateAndScroll) {
     }
 
     const tickClass = msg.delivered ? 'fa-solid fa-check-double text-sky-500 text-[10px]' : 'fa-solid fa-check text-slate-400 text-[10px]';
-    const metaHTML = `
-        <div class="text-[10px] text-slate-500 text-right mt-1 flex items-center justify-end gap-1">
-            <span>${timeStr}</span>
-            ${isMe ? `<i id="tick-${msg.id}" class="${tickClass}"></i>` : ''}
-        </div>
-    `;
 
     const reactionHTML = `
-        <span id="react-${msg.id}" class="${msg.reaction ? '' : 'hidden'} absolute -bottom-2.5 ${isMe ? 'left-2' : 'right-2'} bg-white border border-slate-200 shadow-sm rounded-full px-1.5 py-0.5 text-xs leading-none">
+        <span id="react-${msg.id}" class="${msg.reaction ? '' : 'hidden'} absolute -bottom-2.5 ${isMe ? 'left-2' : 'right-2'} bg-white border border-slate-200 shadow-sm rounded-full px-1.5 py-0.5 text-xs leading-none z-10">
             ${msg.reaction || ''}
         </span>
     `;
 
+    // 1. TEXT MESSAGE
     if (msg.type === 'text') {
         bubble.innerHTML = `
             ${replyHTML}
             <p class="whitespace-pre-wrap break-words leading-snug">${escapeHTML(msg.text)}</p>
-            ${metaHTML}
+            <div class="text-[10px] text-slate-500 text-right mt-1 flex items-center justify-end gap-1">
+                <span>${timeStr}</span>
+                ${isMe ? `<i id="tick-${msg.id}" class="${tickClass}"></i>` : ''}
+            </div>
             ${reactionHTML}
         `;
-    } else if (msg.type === 'file') {
-        const url = URL.createObjectURL(msg.blob);
-        const sizeMB = (msg.fileSize / (1024 * 1024)).toFixed(2);
-        const isEphemeral = msg.fileSize > MAX_CACHE_MEDIA_SIZE;
-        const isImg = msg.mimeType && msg.mimeType.startsWith('image/');
-        const isVid = msg.mimeType && msg.mimeType.startsWith('video/');
+    }
+    // 2. GROUPED MULTI-PHOTO ALBUM (WhatsApp Style Square Grid, No File Name)
+    else if (msg.type === 'album') {
+        const count = msg.items.length;
+        const sizeStr = formatSize(msg.size);
+        const showCount = Math.min(count, 4);
+        const gridClass = count === 2 ? 'album-grid count-2' : 'album-grid';
 
-        let mediaHTML = '';
-        if (isImg) {
-            mediaHTML = `
-                <div onclick="openLightbox('${msg.id}')" class="relative cursor-pointer group overflow-hidden rounded-xl mb-1.5 bg-slate-100">
-                    <img src="${url}" class="max-h-64 w-auto object-cover block">
-                </div>
-            `;
-        } else if (isVid) {
-            mediaHTML = `
-                <div onclick="openLightbox('${msg.id}')" class="relative cursor-pointer overflow-hidden rounded-xl mb-1.5 bg-black">
-                    <video src="${url}" class="max-h-64 w-full object-cover opacity-90"></video>
-                    <div class="absolute inset-0 flex items-center justify-center">
-                        <div class="w-11 h-11 rounded-full bg-black/60 text-white flex items-center justify-center border border-white/60">
-                            <i class="fa-solid fa-play ml-0.5"></i>
-                        </div>
-                    </div>
+        let cellsHTML = '';
+        for (let i = 0; i < showCount; i++) {
+            const url = URL.createObjectURL(msg.items[i].blob);
+            const spanClass = (count === 3 && i === 0) ? 'album-cell span-row' : 'album-cell';
+            const extraCount = count - 4;
+            const overlayHTML = (i === 3 && extraCount > 0)
+                ? `<div class="absolute inset-0 bg-black/60 backdrop-blur-[1px] flex items-center justify-center text-white font-bold text-xl">+${extraCount}</div>`
+                : '';
+
+            cellsHTML += `
+                <div class="${spanClass}">
+                    <img src="${url}">
+                    ${overlayHTML}
                 </div>
             `;
         }
 
-        const captionHTML = msg.caption ? `<p class="whitespace-pre-wrap break-words leading-snug mt-1 mb-0.5">${escapeHTML(msg.caption)}</p>` : '';
+        const captionHTML = msg.caption ? `<p class="whitespace-pre-wrap break-words leading-snug px-1.5 pt-1.5 text-[14px]">${escapeHTML(msg.caption)}</p>` : '';
 
         bubble.innerHTML = `
             ${replyHTML}
-            ${mediaHTML}
-            <div class="flex items-center justify-between gap-3 bg-black/5 p-2 rounded-xl">
-                <div class="overflow-hidden">
-                    <div class="font-semibold truncate text-xs">${escapeHTML(msg.fileName)}</div>
-                    <div class="text-[10px] text-slate-500">${sizeMB} MB ${isEphemeral ? '• Temp' : ''}</div>
+            <div onclick="openAlbumModal('${msg.id}')" class="${gridClass} relative">
+                ${cellsHTML}
+                <div class="absolute top-2 left-2 bg-black/60 backdrop-blur-sm text-white text-[10.5px] font-semibold px-2 py-0.5 rounded-full flex items-center gap-1">
+                    <i class="fa-regular fa-images text-[10px]"></i> ${count}
                 </div>
-                <a href="${url}" download="${escapeHTML(msg.fileName)}" onclick="event.stopPropagation()" class="w-8 h-8 bg-emerald-600 text-white rounded-full flex items-center justify-center shrink-0 hover:bg-emerald-700 shadow">
-                    <i class="fa-solid fa-download text-xs"></i>
-                </a>
             </div>
             ${captionHTML}
-            ${metaHTML}
+            <div class="px-1.5 pt-1 pb-0.5 flex items-center justify-between text-[10px] text-slate-500">
+                <span>${sizeStr}</span>
+                <div class="flex items-center gap-1">
+                    <span>${timeStr}</span>
+                    ${isMe ? `<i id="tick-${msg.id}" class="${tickClass}"></i>` : ''}
+                </div>
+            </div>
             ${reactionHTML}
         `;
     }
+    // 3. SINGLE FILE (Uniform Square Image/Video WITHOUT Name/Button, OR Compact PDF/File badge WITHOUT long filename)
+    else if (msg.type === 'file') {
+        const url = URL.createObjectURL(msg.blob);
+        const sizeStr = formatSize(msg.fileSize);
+        const isImg = msg.mimeType && msg.mimeType.startsWith('image/');
+        const isVid = msg.mimeType && msg.mimeType.startsWith('video/');
+        const captionHTML = msg.caption ? `<p class="whitespace-pre-wrap break-words leading-snug px-1.5 pt-1.5 text-[14px]">${escapeHTML(msg.caption)}</p>` : '';
 
-    attachLongPressHandlers(wrapper, msg.id);
+        if (isImg || isVid) {
+            const mediaInner = isImg
+                ? `<img src="${url}">`
+                : `<video src="${url}"></video>
+                   <div class="absolute inset-0 flex items-center justify-center bg-black/20">
+                       <div class="w-11 h-11 rounded-full bg-black/65 text-white flex items-center justify-center border border-white/60">
+                           <i class="fa-solid fa-play ml-0.5"></i>
+                       </div>
+                   </div>`;
+
+            bubble.innerHTML = `
+                ${replyHTML}
+                <div onclick="openLightbox('${msg.id}')" class="square-media-box">
+                    ${mediaInner}
+                </div>
+                ${captionHTML}
+                <div class="px-1.5 pt-1 pb-0.5 flex items-center justify-between text-[10px] text-slate-500">
+                    <span>${sizeStr}</span>
+                    <div class="flex items-center gap-1">
+                        <span>${timeStr}</span>
+                        ${isMe ? `<i id="tick-${msg.id}" class="${tickClass}"></i>` : ''}
+                    </div>
+                </div>
+                ${reactionHTML}
+            `;
+        } else {
+            // PDF / Document: Show only clean type label ("PDF" / ext), size, time & small download icon (NO long filename clutter)
+            const isPdf = msg.mimeType === 'application/pdf' || (msg.fileName && msg.fileName.toLowerCase().endsWith('.pdf'));
+            const typeLabel = isPdf ? 'PDF' : (msg.fileName.split('.').pop() || 'FILE').toUpperCase().slice(0, 5);
+            const iconClass = isPdf ? 'fa-solid fa-file-pdf text-red-600' : 'fa-solid fa-file-lines text-emerald-700';
+
+            bubble.innerHTML = `
+                ${replyHTML}
+                <div onclick="openDocumentFile('${msg.id}')" class="cursor-pointer flex items-center justify-between gap-3 bg-black/5 hover:bg-black/10 transition px-3 py-2 rounded-xl min-w-[165px]">
+                    <div class="flex items-center gap-2.5">
+                        <div class="w-8 h-8 rounded-lg bg-white flex items-center justify-center shadow-sm">
+                            <i class="${iconClass} text-base"></i>
+                        </div>
+                        <span class="font-bold text-xs tracking-wide text-slate-800">${escapeHTML(typeLabel)}</span>
+                    </div>
+                    <a href="${url}" download="${escapeHTML(msg.fileName)}" onclick="event.stopPropagation()" title="Download" class="w-7 h-7 bg-emerald-600 text-white rounded-full flex items-center justify-center shrink-0 hover:bg-emerald-700 shadow-sm">
+                        <i class="fa-solid fa-download text-[11px]"></i>
+                    </a>
+                </div>
+                ${captionHTML}
+                <div class="pt-1 flex items-center justify-between text-[10px] text-slate-500 gap-3">
+                    <span>${sizeStr}</span>
+                    <div class="flex items-center gap-1">
+                        <span>${timeStr}</span>
+                        ${isMe ? `<i id="tick-${msg.id}" class="${tickClass}"></i>` : ''}
+                    </div>
+                </div>
+                ${reactionHTML}
+            `;
+        }
+    }
+
+    attachInteractionHandlers(wrapper, msg.id);
     wrapper.appendChild(bubble);
     container.appendChild(wrapper);
     if (animateAndScroll) container.scrollTop = container.scrollHeight;
@@ -1172,7 +1553,6 @@ function generateQR(text) {
             correctLevel: QRCode.CorrectLevel.M
         });
     } else {
-        // Fallback QR image if CDN blocked
         const img = document.createElement('img');
         img.src = `https://api.qrserver.com/v1/create-qr-code/?size=210x210&data=${encodeURIComponent(text)}`;
         img.width = 210;
@@ -1200,6 +1580,10 @@ document.addEventListener('click', (e) => {
     if (menu && !menu.classList.contains('hidden') && !e.target.closest('.relative')) {
         menu.classList.add('hidden');
     }
+    const ctx = document.getElementById('context-menu');
+    if (ctx && !ctx.classList.contains('hidden') && !e.target.closest('#context-menu')) {
+        closeContextMenu();
+    }
 });
 
 function showTransferProgress(name, pct) {
@@ -1210,7 +1594,7 @@ function showTransferProgress(name, pct) {
 }
 
 function hideTransferProgress() {
-    setTimeout(() => document.getElementById('transfer-bar').classList.add('hidden'), 800);
+    setTimeout(() => document.getElementById('transfer-bar').classList.add('hidden'), 600);
 }
 
 function clearChatOnly() {

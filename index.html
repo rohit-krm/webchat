@@ -66,6 +66,57 @@
             background-color: rgba(16, 185, 129, 0.14);
             border-radius: 14px;
         }
+        /* Uniform Square Preview Box (Top-aligned crop so upper portion of screenshots/photos shows cleanly) */
+        .square-media-box {
+            width: 216px;
+            height: 216px;
+            border-radius: 12px;
+            overflow: hidden;
+            position: relative;
+            background: #0f172a;
+            cursor: pointer;
+        }
+        .square-media-box img,
+        .square-media-box video {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            object-position: center 15%;
+            display: block;
+        }
+        /* WhatsApp-Style Grouped Multi-Image Square Grid */
+        .album-grid {
+            width: 220px;
+            height: 220px;
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            grid-template-rows: 1fr 1fr;
+            gap: 2.5px;
+            border-radius: 12px;
+            overflow: hidden;
+            background: #0f172a;
+            cursor: pointer;
+        }
+        .album-grid.count-2 {
+            grid-template-rows: 1fr;
+        }
+        .album-cell {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background: #1e293b;
+        }
+        .album-cell.span-row {
+            grid-row: span 2;
+        }
+        .album-cell img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            object-position: center 15%;
+            display: block;
+        }
         ::-webkit-scrollbar { width: 4px; }
         ::-webkit-scrollbar-thumb { background: rgba(0,0,0,0.2); border-radius: 10px; }
     </style>
@@ -161,7 +212,7 @@
                 </div>
             </header>
 
-            <!-- Multi-Select Action Header -->
+            <!-- Multi-Select Action Header (Appears on Hold / Ctrl+Click / Right-Click) -->
             <header id="selection-header" class="hidden bg-emerald-950 text-white px-3 py-2.5 flex items-center justify-between shadow-md z-30">
                 <div class="flex items-center gap-3">
                     <button type="button" onclick="exitSelectionMode()" class="w-8 h-8 rounded-full hover:bg-white/10 flex items-center justify-center">
@@ -182,10 +233,10 @@
                     <button type="button" id="sel-reply-btn" onclick="replySelected()" title="Reply" class="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center">
                         <i class="fa-solid fa-reply text-sm"></i>
                     </button>
-                    <button type="button" onclick="copySelectedItems()" title="Copy Selected" class="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center text-amber-300">
+                    <button type="button" id="sel-copy-btn" onclick="copySelectedItems()" title="Copy Separately (Max 6)" class="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center text-amber-300">
                         <i class="fa-regular fa-copy text-base"></i>
                     </button>
-                    <button type="button" id="sel-download-btn" onclick="downloadSelectedMedia()" title="Download Selected" class="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center">
+                    <button type="button" id="sel-download-btn" onclick="downloadSelectedMedia()" title="Download" class="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center">
                         <i class="fa-solid fa-download text-sm"></i>
                     </button>
                     <button type="button" onclick="deleteSelectedItems()" title="Delete" class="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center text-red-400">
@@ -250,12 +301,36 @@
         </div>
     </div>
 
-    <!-- FULL-SCREEN MEDIA LIGHTBOX -->
+    <!-- ALBUM GALLERY DRAWER (Opens on tapping a grouped photo message) -->
+    <div id="album-modal" class="hidden fixed inset-0 bg-slate-950/95 z-40 flex flex-col">
+        <div class="px-4 py-3 flex items-center justify-between text-white bg-slate-900 border-b border-white/10">
+            <div class="flex items-center gap-3">
+                <button type="button" onclick="closeAlbumModal()" class="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center">
+                    <i class="fa-solid fa-arrow-left"></i>
+                </button>
+                <div>
+                    <div id="album-modal-title" class="font-bold text-sm">Photos</div>
+                    <div id="album-modal-sub" class="text-[11px] text-slate-400"></div>
+                </div>
+            </div>
+            <div class="flex items-center gap-2">
+                <button type="button" onclick="copyCurrentAlbumSeparately()" class="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-xs font-semibold flex items-center gap-1.5 text-amber-300">
+                    <i class="fa-regular fa-copy"></i> Copy All
+                </button>
+                <button type="button" onclick="downloadCurrentAlbum()" class="px-3 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold flex items-center gap-1.5">
+                    <i class="fa-solid fa-download"></i> Save All
+                </button>
+            </div>
+        </div>
+        <div id="album-grid-list" class="flex-1 overflow-y-auto p-3 grid grid-cols-2 sm:grid-cols-3 gap-2.5 content-start"></div>
+    </div>
+
+    <!-- FULL-SCREEN MEDIA LIGHTBOX (WhatsApp-style zoom/preview with Prev/Next navigation) -->
     <div id="lightbox-modal" class="hidden fixed inset-0 bg-black/95 z-50 flex flex-col">
         <div class="px-4 py-3 flex items-center justify-between text-white bg-black/60 border-b border-white/10">
-            <div class="min-w-0 pr-3">
-                <div id="lb-title" class="text-sm font-semibold truncate"></div>
-                <div id="lb-meta" class="text-[11px] text-slate-400"></div>
+            <div class="min-w-0 pr-3 flex items-center gap-2">
+                <span id="lb-counter" class="hidden text-xs font-bold text-emerald-400"></span>
+                <span id="lb-meta" class="text-xs font-semibold text-slate-300"></span>
             </div>
             <div class="flex items-center gap-2 shrink-0">
                 <button type="button" id="lb-copy-btn" onclick="copyLightboxImage()" class="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-xs font-semibold flex items-center gap-1.5">
@@ -269,7 +344,26 @@
                 </button>
             </div>
         </div>
-        <div id="lb-stage" class="flex-1 flex items-center justify-center p-3 overflow-hidden" onclick="if(event.target===this) closeLightbox()"></div>
+        <div id="lb-stage" class="relative flex-1 flex items-center justify-center p-3 overflow-hidden" onclick="if(event.target===this) closeLightbox()"></div>
+    </div>
+
+    <!-- CONTEXT MENU (Right-Click on Desktop/Laptop) -->
+    <div id="context-menu" class="hidden fixed bg-white rounded-xl shadow-2xl border border-slate-200 py-1.5 w-44 text-slate-700 text-sm z-50">
+        <button type="button" onclick="ctxAction('select')" class="w-full text-left px-3.5 py-2 hover:bg-slate-100 flex items-center gap-2.5">
+            <i class="fa-regular fa-square-check text-emerald-600"></i> Select
+        </button>
+        <button type="button" id="ctx-copy-btn" onclick="ctxAction('copy')" class="w-full text-left px-3.5 py-2 hover:bg-slate-100 flex items-center gap-2.5">
+            <i class="fa-regular fa-copy text-amber-600"></i> Copy
+        </button>
+        <button type="button" id="ctx-download-btn" onclick="ctxAction('download')" class="w-full text-left px-3.5 py-2 hover:bg-slate-100 flex items-center gap-2.5">
+            <i class="fa-solid fa-download text-emerald-600"></i> Download
+        </button>
+        <button type="button" onclick="ctxAction('reply')" class="w-full text-left px-3.5 py-2 hover:bg-slate-100 flex items-center gap-2.5">
+            <i class="fa-solid fa-reply text-slate-500"></i> Reply
+        </button>
+        <button type="button" onclick="ctxAction('delete')" class="w-full text-left px-3.5 py-2 hover:bg-red-50 text-red-600 flex items-center gap-2.5 border-t border-slate-100">
+            <i class="fa-solid fa-trash"></i> Delete
+        </button>
     </div>
 
     <!-- TOAST NOTIFICATION -->
@@ -302,6 +396,6 @@
         </div>
     </div>
 
-    <script src="app.js?v=5"></script>
+    <script src="app.js?v=7"></script>
 </body>
 </html>
