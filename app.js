@@ -16,9 +16,9 @@ let pendingAttempt = null;
 let deferredPrompt = null;
 
 // Message Store & Multi-Select State
-const messageMap = new Map(); // id -> msgObj
+const messageMap = new Map();
 const selectedIds = new Set();
-let activeReply = null; // { id, senderName, preview }
+let activeReply = null;
 let currentLightboxMsg = null;
 let typingTimeout = null;
 let isPartnerOnline = false;
@@ -32,7 +32,7 @@ let speechBaseText = '';
 const titles = ["Apex", "Alpha", "Titan", "Prime", "Royal", "Elite", "Vortex", "Blaze", "Victor", "Zenith"];
 const ranks = ["King", "Boss", "Legend", "Champion", "Maverick", "Ace", "Chief", "Phantom", "Striker", "Conqueror"];
 
-let myDeviceName = localStorage.getItem('zap_device_name');
+let myDeviceName = (localStorage.getItem('zap_device_name') || '').trim();
 if (!myDeviceName) {
     myDeviceName = `${titles[Math.floor(Math.random() * titles.length)]}-${ranks[Math.floor(Math.random() * ranks.length)]}`;
     localStorage.setItem('zap_device_name', myDeviceName);
@@ -40,7 +40,7 @@ if (!myDeviceName) {
 const deviceLabelEl = document.getElementById('my-device-label');
 if (deviceLabelEl) deviceLabelEl.innerText = myDeviceName;
 
-let myPeerId = localStorage.getItem('zap_my_peer_id');
+let myPeerId = (localStorage.getItem('zap_my_peer_id') || '').trim();
 if (!myPeerId) {
     myPeerId = 'zap-' + Math.random().toString(36).substring(2, 10) + Date.now().toString(36).slice(-4);
     localStorage.setItem('zap_my_peer_id', myPeerId);
@@ -52,6 +52,7 @@ if (!myPeerId) {
 let toastTimer = null;
 function showToast(msg) {
     const el = document.getElementById('toast');
+    if (!el) return;
     el.innerText = msg;
     el.classList.remove('hidden');
     clearTimeout(toastTimer);
@@ -216,7 +217,10 @@ window.addEventListener('beforeunload', () => {
 function startCreateRoom() {
     localStorage.setItem('zap_paired', 'true');
     showChatScreen();
-    bootPeerNetwork(true);
+    // Generate & display QR immediately (0ms wait)
+    generateQR(myPeerId);
+    openQRModal();
+    bootPeerNetwork(false);
 }
 
 /**
@@ -292,6 +296,11 @@ function bootPeerNetwork(showQRIfUnpaired) {
 
     const partnerId = localStorage.getItem('zap_partner_id');
     setStatus(partnerId ? 'Connecting...' : 'Waiting for scan...', 'yellow');
+
+    if (typeof Peer === 'undefined') {
+        setStatus('Network library blocked', 'yellow');
+        return;
+    }
 
     peer = new Peer(myPeerId, {
         debug: 0,
@@ -374,7 +383,7 @@ function startBidirectionalDialer() {
 }
 
 /**
- * P2P DATA CHANNEL (Messages, Files, Receipts, Typing, Reactions, Delete)
+ * P2P DATA CHANNEL
  */
 let incomingFile = null;
 let incomingChunks = [];
@@ -494,12 +503,12 @@ function setupConnectionHandlers() {
 }
 
 /**
- * LIVE SPEECH-TO-TEXT (On-the-spot editable before sending)
+ * LIVE SPEECH-TO-TEXT
  */
 function toggleSpeechToText() {
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRecognition) {
-        showToast("Voice typing not supported in this browser");
+        showToast("Voice typing not supported");
         return;
     }
 
@@ -513,7 +522,7 @@ function toggleSpeechToText() {
     const micIcon = document.getElementById('mic-icon');
 
     recognition = new SpeechRecognition();
-    recognition.lang = 'en-IN'; // Understands Indian English + Hindi seamlessly
+    recognition.lang = 'en-IN';
     recognition.interimResults = true;
     recognition.continuous = true;
 
@@ -523,15 +532,10 @@ function toggleSpeechToText() {
         isListening = true;
         micBtn.classList.add('bg-red-100', 'text-red-600', 'animate-pulse');
         micIcon.className = 'fa-solid fa-stop text-sm';
-        showToast("Listening... Speak now");
+        showToast("Listening...");
     };
 
     recognition.onresult = (event) => {
-        let transcript = '';
-        for (let i = event.resultIndex; i < event.results.length; i++) {
-            transcript += event.results[i][0].transcript;
-        }
-        // Build full interim + final text from current session
         let fullSession = '';
         for (let i = 0; i < event.results.length; i++) {
             fullSession += event.results[i][0].transcript;
@@ -548,14 +552,14 @@ function toggleSpeechToText() {
         isListening = false;
         micBtn.classList.remove('bg-red-100', 'text-red-600', 'animate-pulse');
         micIcon.className = 'fa-solid fa-microphone text-base';
-        input.focus(); // Focus input so user can immediately edit & send
+        input.focus();
     };
 
     recognition.start();
 }
 
 /**
- * INPUT TYPING, AUTO-RESIZE & SEND TEXT
+ * INPUT TYPING & SEND TEXT
  */
 function autoResizeTextarea(el) {
     el.style.height = 'auto';
@@ -778,12 +782,10 @@ function updateSelectionHeader() {
     selHeader.classList.remove('hidden');
     document.getElementById('selected-count').innerText = selectedIds.size;
 
-    // Show reply & emoji reactions only when 1 item is selected
     const single = selectedIds.size === 1;
     document.getElementById('sel-reply-btn').style.display = single ? 'flex' : 'none';
     document.getElementById('quick-reactions').style.display = single ? 'flex' : 'none';
 
-    // Show download button if at least one selected item is a file
     let hasFile = false;
     selectedIds.forEach(id => {
         const m = messageMap.get(id);
@@ -792,9 +794,6 @@ function updateSelectionHeader() {
     document.getElementById('sel-download-btn').style.display = hasFile ? 'flex' : 'none';
 }
 
-/**
- * COPY MULTIPLE IMAGES / TEXTS AT ONCE
- */
 async function copySelectedItems() {
     if (selectedIds.size === 0) return;
 
@@ -808,21 +807,18 @@ async function copySelectedItems() {
 
     try {
         if (imageMsgs.length > 0 && navigator.clipboard && window.ClipboardItem) {
-            // Convert all selected images to PNG blobs
             const pngBlobs = await Promise.all(imageMsgs.map(m => convertBlobToPng(m.blob)));
 
             if (pngBlobs.length === 1) {
                 await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlobs[0] })]);
                 showToast("Image copied");
             } else {
-                // Stitch multiple selected images cleanly into one composite PNG so pasting anywhere drops ALL selected images together
                 const stitchedBlob = await stitchImagesToGrid(pngBlobs);
                 await navigator.clipboard.write([new ClipboardItem({ 'image/png': stitchedBlob })]);
                 showToast(`${pngBlobs.length} images copied`);
             }
         } else if (textMsgs.length > 0) {
-            const combinedText = textMsgs.map(m => m.type === 'text' ? m.text : m.caption).join('
-');
+            const combinedText = textMsgs.map(m => m.type === 'text' ? m.text : m.caption).join('\n');
             await navigator.clipboard.writeText(combinedText);
             showToast(textMsgs.length > 1 ? `${textMsgs.length} messages copied` : "Copied");
         } else {
@@ -866,7 +862,6 @@ function stitchImagesToGrid(pngBlobs) {
         const cellW = 800;
         const gap = 12;
 
-        // Calculate row heights preserving aspect ratios
         const rowHeights = [];
         for (let r = 0; r < rows; r++) {
             let maxH = 300;
@@ -931,9 +926,7 @@ function downloadSelectedMedia() {
 function deleteSelectedItems() {
     const ids = Array.from(selectedIds);
     exitSelectionMode();
-    ids.forEach(id => {
-        removeMessageLocal(id, true);
-    });
+    ids.forEach(id => removeMessageLocal(id, true));
 }
 
 function removeMessageLocal(id, broadcast) {
@@ -1167,28 +1160,39 @@ function setStatus(text, color) {
 
 function generateQR(text) {
     const qrBox = document.getElementById('qrcode-container');
+    if (!qrBox) return;
     qrBox.innerHTML = '';
-    new QRCode(qrBox, {
-        text: text,
-        width: 210,
-        height: 210,
-        colorDark: "#000000",
-        colorLight: "#ffffff",
-        correctLevel: QRCode.CorrectLevel.M
-    });
+    if (typeof QRCode !== 'undefined') {
+        new QRCode(qrBox, {
+            text: text,
+            width: 210,
+            height: 210,
+            colorDark: "#000000",
+            colorLight: "#ffffff",
+            correctLevel: QRCode.CorrectLevel.M
+        });
+    } else {
+        // Fallback QR image if CDN blocked
+        const img = document.createElement('img');
+        img.src = `https://api.qrserver.com/v1/create-qr-code/?size=210x210&data=${encodeURIComponent(text)}`;
+        img.width = 210;
+        img.height = 210;
+        qrBox.appendChild(img);
+    }
 }
 
 function openQRModal() {
-    document.getElementById('dropdown-menu').classList.add('hidden');
-    document.getElementById('qr-dialog').classList.remove('hidden');
+    generateQR(myPeerId);
+    document.getElementById('dropdown-menu')?.classList.add('hidden');
+    document.getElementById('qr-dialog')?.classList.remove('hidden');
 }
 
 function closeQRModal() {
-    document.getElementById('qr-dialog').classList.add('hidden');
+    document.getElementById('qr-dialog')?.classList.add('hidden');
 }
 
 function toggleMenu() {
-    document.getElementById('dropdown-menu').classList.toggle('hidden');
+    document.getElementById('dropdown-menu')?.classList.toggle('hidden');
 }
 
 document.addEventListener('click', (e) => {
