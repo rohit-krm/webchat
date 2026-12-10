@@ -262,43 +262,30 @@ function setupConnectionHandlers() {
     });
 }
 
-async function handleFileSelect(event) {
+// Selecting files from paperclip/camera adds them to the WhatsApp-style Attachment Tray
+function handleFileSelect(event) {
     const files = Array.from(event.target.files || []);
     event.target.value = '';
     if (!files.length) return;
+    addFilesToAttachmentTray(files);
+}
 
+// Sends a batch of files (groups 2+ images into an album with caption)
+async function sendFileBatch(files, captionText, replySnapshot) {
+    if (!files.length) return;
     if (!conn || !conn.open) {
         showToast("Partner offline");
         return;
     }
-
     if (isSendingQueue) {
         showToast("Wait for current transfer");
         return;
     }
 
-    const validFiles = files.filter(f => {
-        if (f.size > MAX_FILE_SIZE) {
-            showToast(`${f.name} exceeds 1 GB`);
-            return false;
-        }
-        return true;
-    });
-    if (!validFiles.length) return;
-
-    const input = document.getElementById('msg-input');
-    const captionText = input.value.trim();
-    if (captionText) {
-        input.value = '';
-        input.style.height = 'auto';
-    }
-    const replySnapshot = activeReply;
-    cancelReply();
-
     isSendingQueue = true;
     try {
-        const imageFiles = validFiles.filter(f => f.type && f.type.startsWith('image/'));
-        const otherFiles = validFiles.filter(f => !f.type || !f.type.startsWith('image/'));
+        const imageFiles = files.filter(f => f.type && f.type.startsWith('image/'));
+        const otherFiles = files.filter(f => !f.type || !f.type.startsWith('image/'));
 
         if (imageFiles.length >= 2) {
             const albumId = 'alb-' + Date.now() + '-' + Math.random().toString(36).substr(2, 5);
@@ -315,7 +302,7 @@ async function handleFileSelect(event) {
                 timestamp: timestamp,
                 size: totalSize,
                 items: imageFiles.map(f => ({
-                    fileName: f.name,
+                    fileName: f.name || `photo_${Date.now()}.png`,
                     fileSize: f.size,
                     mimeType: f.type,
                     blob: f
@@ -357,12 +344,13 @@ async function handleFileSelect(event) {
 async function sendSingleFile(file, caption, replyTo) {
     const msgId = Date.now() + '-' + Math.random().toString(36).substr(2, 5);
     const timestamp = Date.now();
+    const safeName = file.name || `file_${timestamp}`;
 
     const msgObj = {
         id: msgId,
         sender: 'me',
         type: 'file',
-        fileName: file.name,
+        fileName: safeName,
         fileSize: file.size,
         mimeType: file.type,
         caption: caption,
@@ -379,6 +367,7 @@ async function sendSingleFile(file, caption, replyTo) {
 
     await streamFileOverWebRTC(file, {
         id: msgId,
+        name: safeName,
         caption: caption,
         replyTo: replyTo,
         timestamp: timestamp
@@ -388,13 +377,14 @@ async function sendSingleFile(file, caption, replyTo) {
 async function streamFileOverWebRTC(file, meta) {
     if (!conn || !conn.open) throw new Error("Disconnected");
 
+    const fileName = meta.name || file.name || `file_${Date.now()}`;
     conn.send({
         type: 'file-start',
         id: meta.id,
         albumId: meta.albumId || null,
         albumIndex: meta.albumIndex || 0,
         albumTotal: meta.albumTotal || 1,
-        name: file.name,
+        name: fileName,
         fileSize: file.size,
         mimeType: file.type,
         caption: meta.caption || '',
@@ -402,7 +392,7 @@ async function streamFileOverWebRTC(file, meta) {
         timestamp: meta.timestamp
     });
 
-    const label = meta.albumTotal > 1 ? `Photo ${meta.albumIndex + 1}/${meta.albumTotal}` : file.name;
+    const label = meta.albumTotal > 1 ? `Photo ${meta.albumIndex + 1}/${meta.albumTotal}` : fileName;
     showTransferProgress(label, 0);
 
     let offset = 0;
