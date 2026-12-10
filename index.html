@@ -87,10 +87,15 @@
         .album-cell { position: relative; width: 100%; height: 100%; overflow: hidden; background: #1e293b; }
         .album-cell.span-row { grid-row: span 2; }
         .album-cell img { width: 100%; height: 100%; object-fit: cover; object-position: center 15%; display: block; }
-        #qrcode-container img, #qrcode-container canvas, #qrcode-container svg {
-            display: block !important; margin: 0 auto; width: 210px !important; height: 210px !important;
+        /* Clean single QR display without duplicate canvas/img clash */
+        #qrcode-container {
+            width: 228px; height: 228px; margin: 0 auto;
+            display: flex; align-items: center; justify-content: center;
         }
-        ::-webkit-scrollbar { width: 4px; }
+        #qrcode-container > * {
+            max-width: 200px !important; max-height: 200px !important;
+        }
+        ::-webkit-scrollbar { width: 4px; height: 4px; }
         ::-webkit-scrollbar-thumb { background: rgba(0,0,0,0.2); border-radius: 10px; }
     </style>
 </head>
@@ -222,6 +227,18 @@
 
             <!-- Bottom Dock -->
             <div class="bg-[#f0f2f5] border-t border-slate-300 z-20">
+                <!-- WhatsApp-Style Pending Attachment Tray (For Pasted or Selected Files/Images before sending with caption) -->
+                <div id="attachment-tray" class="hidden bg-slate-900 text-white px-3 py-2 border-b border-slate-700">
+                    <div class="flex items-center justify-between mb-1.5">
+                        <span id="attachment-count-label" class="text-[11px] font-semibold text-emerald-300">0 attached</span>
+                        <button type="button" onclick="clearPendingAttachments()" class="text-[11px] text-slate-400 hover:text-red-400">
+                            Clear all
+                        </button>
+                    </div>
+                    <div id="attachment-preview-strip" class="flex items-center gap-2 overflow-x-auto pb-1"></div>
+                </div>
+
+                <!-- Reply Quote Bar -->
                 <div id="reply-bar" class="hidden bg-white/90 px-3 py-1.5 border-b border-slate-200 flex items-center justify-between gap-2">
                     <div class="border-l-4 border-emerald-600 pl-2.5 min-w-0 flex-1">
                         <div id="reply-sender" class="text-[11px] font-bold text-emerald-700"></div>
@@ -232,6 +249,7 @@
                     </button>
                 </div>
 
+                <!-- Transfer Progress Bar -->
                 <div id="transfer-bar" class="hidden bg-emerald-950 text-white px-4 py-1.5 border-b border-emerald-800">
                     <div class="flex justify-between text-xs font-medium mb-1">
                         <span id="transfer-filename" class="truncate max-w-[210px] text-emerald-200">Sending...</span>
@@ -242,6 +260,7 @@
                     </div>
                 </div>
 
+                <!-- Input Controls -->
                 <footer class="px-2 py-2 flex items-end gap-1.5">
                     <input type="file" id="camera-input" accept="image/*" capture="environment" class="hidden" onchange="handleFileSelect(event)">
                     <input type="file" id="file-input" multiple class="hidden" onchange="handleFileSelect(event)">
@@ -255,7 +274,7 @@
                     </button>
 
                     <div class="flex-1 min-w-0 bg-white rounded-3xl px-3.5 py-1.5 flex items-center gap-1.5 border border-slate-200 focus-within:border-emerald-500 shadow-sm">
-                        <textarea id="msg-input" rows="1" placeholder="Message" autocomplete="off"
+                        <textarea id="msg-input" rows="1" placeholder="Message or paste image..." autocomplete="off"
                             oninput="handleInputTyping(this)"
                             onkeydown="if(event.key==='Enter' && !event.shiftKey){ event.preventDefault(); sendText(); }"
                             class="flex-1 min-w-0 bg-transparent text-[15px] text-slate-800 focus:outline-none resize-none max-h-24 py-1 leading-snug"></textarea>
@@ -361,17 +380,16 @@
     <div id="qr-dialog" onclick="if(event.target===this) closeQRModal()">
         <div class="bg-white rounded-3xl p-6 max-w-xs w-full text-center shadow-2xl space-y-4">
             <h3 class="font-bold text-slate-800 text-lg">Scan QR</h3>
-            <div id="qrcode-container" class="flex justify-center items-center p-4 bg-white border-2 border-slate-100 rounded-2xl min-h-[242px]"></div>
+            <div id="qrcode-container" class="bg-white border-2 border-slate-100 rounded-2xl p-3"></div>
             <button type="button" onclick="closeQRModal()" class="w-full py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-semibold rounded-xl text-sm transition">
                 Close
             </button>
         </div>
     </div>
 
-    <!-- Modular Scripts (Order matters: storage -> webrtc -> media -> app) -->
-    <script src="storage.js?v=8"></script>
-    <script src="webrtc.js?v=8"></script>
-    <script src="media.js?v=8"></script>
-    <script src="app.js?v=8"></script>
+    <script src="storage.js?v=9"></script>
+    <script src="webrtc.js?v=9"></script>
+    <script src="media.js?v=9"></script>
+    <script src="app.js?v=9"></script>
 </body>
 </html>
