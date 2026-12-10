@@ -19,51 +19,27 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
 
     <style>
-        * {
-            box-sizing: border-box;
-            -webkit-tap-highlight-color: transparent;
-        }
+        * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
         html, body {
-            margin: 0;
-            padding: 0;
-            width: 100%;
-            height: 100%;
-            overflow: hidden;
-            overscroll-behavior: none;
+            margin: 0; padding: 0; width: 100%; height: 100%;
+            overflow: hidden; overscroll-behavior: none;
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
             background-color: #0f172a;
         }
         #app-shell {
-            position: fixed;
-            inset: 0;
-            width: 100%;
-            height: 100%;
-            overflow: hidden;
+            position: fixed; inset: 0; width: 100%; height: 100%; overflow: hidden;
         }
         #chat-screen {
             display: none;
             grid-template-rows: auto 1fr auto;
-            width: 100%;
-            height: 100%;
-            max-width: 672px;
-            margin: 0 auto;
-            background: #ffffff;
-            overflow: hidden;
+            width: 100%; height: 100%; max-width: 672px; margin: 0 auto;
+            background: #ffffff; overflow: hidden; position: relative;
         }
         #scanner-modal {
-            display: none;
-            position: fixed;
-            inset: 0;
-            background: #000000;
-            z-index: 50;
-            flex-direction: column;
+            display: none; position: fixed; inset: 0; background: #000000;
+            z-index: 50; flex-direction: column;
         }
-        #qr-reader video {
-            width: 100% !important;
-            height: auto !important;
-            border-radius: 16px;
-            object-fit: cover;
-        }
+        #qr-reader video { width: 100% !important; height: auto !important; border-radius: 16px; object-fit: cover; }
         .chat-bg {
             background-color: #efeae2;
             background-image: radial-gradient(#cbc5bc 1px, transparent 1px);
@@ -74,18 +50,22 @@
             100% { transform: scale(2.2); opacity: 0; }
         }
         .status-ring::before {
-            content: '';
-            position: absolute;
-            inset: 0;
-            border-radius: 9999px;
-            background-color: inherit;
-            animation: pulse-ring 1.8s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+            content: ''; position: absolute; inset: 0; border-radius: 9999px;
+            background-color: inherit; animation: pulse-ring 1.8s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
         }
         @keyframes msgPop {
             from { opacity: 0; transform: translateY(8px) scale(0.97); }
             to { opacity: 1; transform: translateY(0) scale(1); }
         }
-        .msg-animate { animation: msgPop 0.2s ease-out forwards; }
+        .msg-animate { animation: msgPop 0.18s ease-out forwards; }
+        .msg-selected .bubble-card {
+            outline: 2.5px solid #059669;
+            background-color: #bbf7d0 !important;
+        }
+        .msg-row-selected {
+            background-color: rgba(16, 185, 129, 0.14);
+            border-radius: 14px;
+        }
         ::-webkit-scrollbar { width: 4px; }
         ::-webkit-scrollbar-thumb { background: rgba(0,0,0,0.2); border-radius: 10px; }
     </style>
@@ -95,7 +75,6 @@
     <div id="app-shell">
         <!-- 1. HOME SCREEN -->
         <div id="home-screen" class="w-full h-full flex flex-col items-center justify-between p-6 bg-gradient-to-b from-slate-900 via-emerald-950 to-slate-950 text-white">
-            
             <div class="w-full max-w-sm flex justify-end pt-1">
                 <button id="install-btn" onclick="installPWA()" class="hidden bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 px-3.5 py-1.5 rounded-full text-xs font-medium flex items-center gap-1.5 hover:bg-emerald-500/30 transition">
                     <i class="fa-solid fa-download"></i> Install
@@ -127,15 +106,14 @@
                     </button>
                 </div>
             </div>
-
             <div class="h-2"></div>
         </div>
 
         <!-- 2. CHAT SCREEN -->
         <div id="chat-screen" class="shadow-2xl">
             
-            <!-- Sticky Top Header -->
-            <header class="bg-gradient-to-r from-emerald-900 via-emerald-800 to-teal-900 text-white px-4 py-2.5 flex items-center justify-between shadow-md z-20">
+            <!-- Normal Header -->
+            <header id="normal-header" class="bg-gradient-to-r from-emerald-900 via-emerald-800 to-teal-900 text-white px-4 py-2.5 flex items-center justify-between shadow-md z-20">
                 <div class="flex items-center gap-3 min-w-0">
                     <div class="relative w-9 h-9 rounded-full bg-gradient-to-tr from-amber-400 to-emerald-500 p-[2px] shrink-0">
                         <div class="w-full h-full rounded-full bg-slate-900 flex items-center justify-center text-amber-300 font-bold text-xs">
@@ -172,6 +150,9 @@
                             <button onclick="openQRModal()" class="w-full text-left px-4 py-2.5 text-sm hover:bg-slate-50 flex items-center gap-2.5">
                                 <i class="fa-solid fa-qrcode text-emerald-600"></i> Show QR
                             </button>
+                            <button onclick="clearChatOnly()" class="w-full text-left px-4 py-2.5 text-sm hover:bg-slate-50 flex items-center gap-2.5">
+                                <i class="fa-solid fa-broom text-slate-500"></i> Clear Chat
+                            </button>
                             <button onclick="unpairDevice()" class="w-full text-left px-4 py-2.5 text-sm text-red-600 hover:bg-red-50 font-medium flex items-center gap-2.5 border-t border-slate-100">
                                 <i class="fa-solid fa-link-slash"></i> Unpair
                             </button>
@@ -180,11 +161,57 @@
                 </div>
             </header>
 
+            <!-- Multi-Select Action Header (Appears on Hold / Long-Press) -->
+            <header id="selection-header" class="hidden bg-emerald-950 text-white px-3 py-2.5 flex items-center justify-between shadow-md z-30">
+                <div class="flex items-center gap-3">
+                    <button onclick="exitSelectionMode()" class="w-8 h-8 rounded-full hover:bg-white/10 flex items-center justify-center">
+                        <i class="fa-solid fa-arrow-left"></i>
+                    </button>
+                    <span id="selected-count" class="font-bold text-base">1</span>
+                </div>
+
+                <!-- Quick Emoji Reaction Strip (when 1 item selected) -->
+                <div id="quick-reactions" class="flex items-center gap-1 bg-white/10 px-2 py-1 rounded-full text-sm">
+                    <button onclick="sendReaction('❤️')" class="hover:scale-125 transition px-1">❤️</button>
+                    <button onclick="sendReaction('👍')" class="hover:scale-125 transition px-1">👍</button>
+                    <button onclick="sendReaction('😂')" class="hover:scale-125 transition px-1">😂</button>
+                    <button onclick="sendReaction('😮')" class="hover:scale-125 transition px-1">😮</button>
+                    <button onclick="sendReaction('🙏')" class="hover:scale-125 transition px-1">🙏</button>
+                </div>
+
+                <div class="flex items-center gap-1">
+                    <button id="sel-reply-btn" onclick="replySelected()" title="Reply" class="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center">
+                        <i class="fa-solid fa-reply text-sm"></i>
+                    </button>
+                    <button onclick="copySelectedItems()" title="Copy Selected" class="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center text-amber-300">
+                        <i class="fa-regular fa-copy text-base"></i>
+                    </button>
+                    <button id="sel-download-btn" onclick="downloadSelectedMedia()" title="Download Selected" class="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center">
+                        <i class="fa-solid fa-download text-sm"></i>
+                    </button>
+                    <button onclick="deleteSelectedItems()" title="Delete" class="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center text-red-400">
+                        <i class="fa-solid fa-trash text-sm"></i>
+                    </button>
+                </div>
+            </header>
+
             <!-- Scrollable Messages Area -->
-            <main id="messages-container" class="overflow-y-auto overscroll-contain p-3.5 space-y-2.5 chat-bg select-text min-h-0"></main>
+            <main id="messages-container" class="overflow-y-auto overscroll-contain p-3 space-y-2 chat-bg min-h-0"></main>
 
             <!-- Bottom Dock -->
             <div class="bg-[#f0f2f5] border-t border-slate-300 z-20">
+                <!-- Reply Quote Preview Bar -->
+                <div id="reply-bar" class="hidden bg-white/90 px-3 py-1.5 border-b border-slate-200 flex items-center justify-between gap-2">
+                    <div class="border-l-4 border-emerald-600 pl-2.5 min-w-0 flex-1">
+                        <div id="reply-sender" class="text-[11px] font-bold text-emerald-700"></div>
+                        <div id="reply-preview" class="text-xs text-slate-600 truncate"></div>
+                    </div>
+                    <button onclick="cancelReply()" class="p-1 text-slate-400 hover:text-slate-600">
+                        <i class="fa-solid fa-xmark"></i>
+                    </button>
+                </div>
+
+                <!-- File Transfer Progress Bar -->
                 <div id="transfer-bar" class="hidden bg-emerald-950 text-white px-4 py-1.5 border-b border-emerald-800">
                     <div class="flex justify-between text-xs font-medium mb-1">
                         <span id="transfer-filename" class="truncate max-w-[210px] text-emerald-200">Sending...</span>
@@ -195,11 +222,12 @@
                     </div>
                 </div>
 
-                <footer class="px-2 py-2 flex items-center gap-1.5">
+                <!-- Input Controls -->
+                <footer class="px-2 py-2 flex items-end gap-1.5">
                     <input type="file" id="camera-input" accept="image/*" capture="environment" class="hidden" onchange="handleFileSelect(event)">
-                    <input type="file" id="file-input" class="hidden" onchange="handleFileSelect(event)">
+                    <input type="file" id="file-input" multiple class="hidden" onchange="handleFileSelect(event)">
 
-                    <button type="button" onclick="document.getElementById('file-input').click()" title="File (Max 1GB)" class="w-10 h-10 text-slate-600 hover:bg-slate-200 active:scale-90 rounded-full flex items-center justify-center shrink-0 transition">
+                    <button type="button" onclick="document.getElementById('file-input').click()" title="Attach Files (Max 1GB)" class="w-10 h-10 text-slate-600 hover:bg-slate-200 active:scale-90 rounded-full flex items-center justify-center shrink-0 transition">
                         <i class="fa-solid fa-paperclip text-lg"></i>
                     </button>
 
@@ -207,9 +235,17 @@
                         <i class="fa-solid fa-camera text-lg"></i>
                     </button>
 
-                    <input type="text" id="msg-input" placeholder="Message" autocomplete="off"
-                        onkeypress="if(event.key==='Enter') sendText()"
-                        class="flex-1 min-w-0 bg-white rounded-full px-4 py-2 text-[15px] text-slate-800 border border-slate-200 focus:outline-none focus:border-emerald-500 shadow-sm">
+                    <!-- Editable Text Input Pill + Live Speech-to-Text Mic -->
+                    <div class="flex-1 min-w-0 bg-white rounded-3xl px-3.5 py-1.5 flex items-center gap-1.5 border border-slate-200 focus-within:border-emerald-500 shadow-sm">
+                        <textarea id="msg-input" rows="1" placeholder="Message" autocomplete="off"
+                            oninput="handleInputTyping(this)"
+                            onkeydown="if(event.key==='Enter' && !event.shiftKey){ event.preventDefault(); sendText(); }"
+                            class="flex-1 min-w-0 bg-transparent text-[15px] text-slate-800 focus:outline-none resize-none max-h-24 py-1 leading-snug"></textarea>
+                        
+                        <button type="button" id="mic-btn" onclick="toggleSpeechToText()" title="Voice to Text" class="w-8 h-8 rounded-full text-slate-500 hover:bg-slate-100 flex items-center justify-center shrink-0 transition">
+                            <i id="mic-icon" class="fa-solid fa-microphone text-base"></i>
+                        </button>
+                    </div>
 
                     <button type="button" onclick="sendText()" class="w-10 h-10 bg-emerald-600 hover:bg-emerald-700 text-white rounded-full flex items-center justify-center shrink-0 shadow-md transition active:scale-90">
                         <i class="fa-solid fa-paper-plane text-sm"></i>
@@ -218,6 +254,31 @@
             </div>
         </div>
     </div>
+
+    <!-- FULL-SCREEN MEDIA LIGHTBOX -->
+    <div id="lightbox-modal" class="hidden fixed inset-0 bg-black/95 z-50 flex flex-col">
+        <div class="px-4 py-3 flex items-center justify-between text-white bg-black/60 border-b border-white/10">
+            <div class="min-w-0 pr-3">
+                <div id="lb-title" class="text-sm font-semibold truncate"></div>
+                <div id="lb-meta" class="text-[11px] text-slate-400"></div>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+                <button id="lb-copy-btn" onclick="copyLightboxImage()" class="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-xs font-semibold flex items-center gap-1.5">
+                    <i class="fa-regular fa-copy"></i> Copy
+                </button>
+                <a id="lb-download-btn" href="#" download class="w-9 h-9 rounded-full bg-emerald-600 hover:bg-emerald-500 flex items-center justify-center text-white">
+                    <i class="fa-solid fa-download text-sm"></i>
+                </a>
+                <button onclick="closeLightbox()" class="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+        </div>
+        <div id="lb-stage" class="flex-1 flex items-center justify-center p-3 overflow-hidden" onclick="if(event.target===this) closeLightbox()"></div>
+    </div>
+
+    <!-- TOAST NOTIFICATION -->
+    <div id="toast" class="hidden fixed top-16 left-1/2 -translate-x-1/2 bg-slate-900/95 text-white text-xs font-medium px-4 py-2 rounded-full shadow-xl border border-white/10 z-50"></div>
 
     <!-- QR SCANNER OVERLAY -->
     <div id="scanner-modal">
