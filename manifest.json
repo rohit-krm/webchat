@@ -1,13 +1,14 @@
 {
-  "name": "Beam",
-  "short_name": "Beam",
-  "start_url": "/",
+  "name": "Zap",
+  "short_name": "Zap",
+  "start_url": "./index.html",
   "display": "standalone",
-  "background_color": "#0b141a",
-  "theme_color": "#1f2c34",
+  "orientation": "portrait",
+  "background_color": "#0f172a",
+  "theme_color": "#065f46",
   "icons": [
     {
-      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='120' fill='%2300a884'/%3E%3Cpath d='M152 256h168M256 152l104 104-104 104' stroke='%23ffffff' stroke-width='44' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3C/svg%3E",
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0%25' y1='0%25' x2='100%25' y2='100%25'%3E%3Cstop offset='0%25' stop-color='%23059669'/%3E%3Cstop offset='100%25' stop-color='%23064e3b'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='512' height='512' rx='120' fill='url(%23g)'/%3E%3Cpath d='M288 64L128 288h112l-16 160 160-224H272l16-160z' fill='%23ffffff'/%3E%3C/svg%3E",
       "sizes": "512x512",
       "type": "image/svg+xml",
       "purpose": "any maskable"

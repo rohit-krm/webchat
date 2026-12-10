@@ -1,11 +1,11 @@
 /**
- * ZAP — P2P Chat & 1GB File Share Core (Mobile Grid Viewport Fix)
+ * ZAP — P2P Chat & 1GB File Share
  */
 const MAX_FILE_SIZE = 1024 * 1024 * 1024; // 1 GB
-const MAX_CACHE_MEDIA_SIZE = 5 * 1024 * 1024; // 5 MB (Files > 5MB disappear on refresh)
-const MAX_DB_STORAGE = 20 * 1024 * 1024; // 20 MB Total Local History Limit
-const RETENTION_DAYS = 7; // 7 Days History
-const CHUNK_SIZE = 64 * 1024; // 64 KB chunks for stable 1GB P2P transfer
+const MAX_CACHE_MEDIA_SIZE = 5 * 1024 * 1024; // 5 MB
+const MAX_DB_STORAGE = 20 * 1024 * 1024; // 20 MB
+const RETENTION_DAYS = 7;
+const CHUNK_SIZE = 64 * 1024; // 64 KB
 
 let peer = null;
 let conn = null;
@@ -15,7 +15,7 @@ let reconnectLoop = null;
 let pendingAttempt = null;
 let deferredPrompt = null;
 
-// 1. Winner Attitude Random Identity Generator
+// Winner Attitude Identity
 const titles = ["Apex", "Alpha", "Titan", "Prime", "Royal", "Elite", "Vortex", "Blaze", "Victor", "Zenith"];
 const ranks = ["King", "Boss", "Legend", "Champion", "Maverick", "Ace", "Chief", "Phantom", "Striker", "Conqueror"];
 
@@ -34,12 +34,11 @@ if (!myPeerId) {
 }
 
 /**
- * 2. MOBILE VIEWPORT & KEYBOARD LOCK
+ * VIEWPORT & KEYBOARD LOCK
  */
 function syncAppHeight() {
     const shell = document.getElementById('app-shell');
     if (!shell) return;
-    // Use visualViewport height when keyboard opens, otherwise innerHeight (excludes mobile browser bottom bar)
     const vh = window.visualViewport ? window.visualViewport.height : window.innerHeight;
     shell.style.height = `${vh}px`;
     window.scrollTo(0, 0);
@@ -56,7 +55,7 @@ if (window.visualViewport) {
 document.addEventListener('DOMContentLoaded', syncAppHeight);
 
 /**
- * 3. PWA INSTALLABILITY & SERVICE WORKER
+ * PWA INSTALL
  */
 if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
@@ -73,7 +72,7 @@ window.addEventListener('beforeinstallprompt', (e) => {
 
 async function installPWA() {
     if (!deferredPrompt) {
-        alert("Browser menu (⋮) kholein aur 'Add to Home screen' ya 'Install app' par click karein.");
+        alert("Browser menu (⋮) -> 'Add to Home screen' / 'Install app'");
         return;
     }
     deferredPrompt.prompt();
@@ -86,7 +85,7 @@ async function installPWA() {
 }
 
 /**
- * 4. INDEXED-DB SETUP (20MB Cap + 7-Day Auto-Cleanup)
+ * INDEXED-DB (20MB Cap + 7-Day Auto-Cleanup)
  */
 function initDB() {
     return new Promise((resolve) => {
@@ -157,7 +156,7 @@ function updateStorageUI(bytes) {
 }
 
 /**
- * 5. INITIALIZATION & AUTO-RECONNECT ON RETURN / REFRESH
+ * INIT & AUTO-RECONNECT
  */
 window.onload = async () => {
     syncAppHeight();
@@ -184,42 +183,84 @@ function startCreateRoom() {
     bootPeerNetwork(true);
 }
 
-function startScanQR() {
-    document.getElementById('scanner-modal').classList.remove('hidden');
-    html5QrCode = new Html5Qrcode("qr-reader");
-    html5QrCode.start(
-        { facingMode: "environment" },
-        { fps: 10, qrbox: { width: 240, height: 240 } },
-        (decodedText) => {
+/**
+ * ROBUST MOBILE QR SCANNER (Fixes camera & detection issues)
+ */
+async function startScanQR() {
+    const modal = document.getElementById('scanner-modal');
+    const statusEl = document.getElementById('scanner-status');
+    modal.style.display = 'flex';
+    statusEl.innerText = 'Starting camera...';
+
+    try {
+        if (html5QrCode) {
+            try { await html5QrCode.stop(); } catch (e) {}
+            html5QrCode.clear();
+        }
+
+        html5QrCode = new Html5Qrcode("qr-reader", {
+            formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE],
+            verbose: false
+        });
+
+        const onScanSuccess = (decodedText) => {
+            const cleanId = decodedText.trim();
+            if (!cleanId.startsWith('zap-')) return;
             stopScanQR();
             localStorage.setItem('zap_paired', 'true');
-            localStorage.setItem('zap_partner_id', decodedText.trim());
+            localStorage.setItem('zap_partner_id', cleanId);
             showChatScreen();
             bootPeerNetwork(false);
-        },
-        () => {}
-    ).catch(() => {
-        alert("Camera permission denied or unavailable.");
+        };
+
+        const config = {
+            fps: 15,
+            qrbox: (viewfinderWidth, viewfinderHeight) => {
+                const size = Math.floor(Math.min(viewfinderWidth, viewfinderHeight) * 0.72);
+                return { width: Math.max(180, size), height: Math.max(180, size) };
+            }
+        };
+
+        try {
+            await html5QrCode.start({ facingMode: "environment" }, config, onScanSuccess, () => {});
+            statusEl.innerText = '';
+        } catch (envErr) {
+            // Fallback: pick back camera explicitly from camera list
+            const cameras = await Html5Qrcode.getCameras();
+            if (!cameras || cameras.length === 0) throw new Error("No camera found");
+            const backCam = cameras.find(c => /back|rear|environment/i.test(c.label)) || cameras[cameras.length - 1];
+            await html5QrCode.start(backCam.id, config, onScanSuccess, () => {});
+            statusEl.innerText = '';
+        }
+    } catch (err) {
+        statusEl.innerText = '';
+        alert("Camera error: Please allow camera permission in browser settings.");
         stopScanQR();
-    });
+    }
 }
 
-function stopScanQR() {
-    document.getElementById('scanner-modal').classList.add('hidden');
-    if (html5QrCode) html5QrCode.stop().catch(() => {});
+async function stopScanQR() {
+    const modal = document.getElementById('scanner-modal');
+    modal.style.display = 'none';
+    if (html5QrCode) {
+        try {
+            await html5QrCode.stop();
+            html5QrCode.clear();
+        } catch (e) {}
+    }
 }
 
 /**
- * 6. PEER NETWORK & BIDIRECTIONAL AUTO-DIALER
+ * PEER NETWORK & BIDIRECTIONAL DIALER
  */
 function bootPeerNetwork(showQRIfUnpaired) {
     if (peer && !peer.destroyed) peer.destroy();
 
     const partnerId = localStorage.getItem('zap_partner_id');
-    setStatus(partnerId ? 'Connecting to partner...' : 'Waiting for scan...', 'yellow');
+    setStatus(partnerId ? 'Connecting...' : 'Waiting for scan...', 'yellow');
 
     peer = new Peer(myPeerId, {
-        debug: 1,
+        debug: 0,
         config: {
             iceServers: [
                 { urls: 'stun:stun.l.google.com:19302' },
@@ -250,18 +291,18 @@ function bootPeerNetwork(showQRIfUnpaired) {
 
     peer.on('disconnected', () => {
         if (peer && !peer.destroyed) {
-            setStatus('Reconnecting network...', 'yellow');
+            setStatus('Reconnecting...', 'yellow');
             peer.reconnect();
         }
     });
 
     peer.on('error', (err) => {
         if (err.type === 'unavailable-id') {
-            setStatus('Syncing session...', 'yellow');
+            setStatus('Syncing...', 'yellow');
             setTimeout(() => bootPeerNetwork(showQRIfUnpaired), 2000);
         } else if (err.type === 'peer-unavailable') {
             if (!conn || !conn.open) {
-                setStatus('Partner offline • Auto-reconnecting', 'yellow');
+                setStatus('Offline • Auto-reconnecting', 'yellow');
             }
         }
     });
@@ -298,7 +339,7 @@ function startBidirectionalDialer() {
 }
 
 /**
- * 7. P2P DATA CHANNEL HANDLERS
+ * P2P DATA CHANNEL
  */
 let incomingFile = null;
 let incomingChunks = [];
@@ -306,7 +347,7 @@ let receivedBytes = 0;
 
 function setupConnectionHandlers() {
     const activate = () => {
-        setStatus('Connected • Live P2P', 'green');
+        setStatus('Connected', 'green');
         closeQRModal();
         localStorage.setItem('zap_partner_id', conn.peer);
         conn.send({ type: 'handshake', deviceName: myDeviceName, peerId: myPeerId });
@@ -376,12 +417,12 @@ function setupConnectionHandlers() {
 
     conn.on('close', () => {
         conn = null;
-        setStatus('Partner offline • Auto-reconnecting', 'yellow');
+        setStatus('Offline • Auto-reconnecting', 'yellow');
     });
 }
 
 /**
- * 8. SENDING TEXT & 1GB CHUNKED FILES
+ * SEND TEXT & 1GB FILES
  */
 async function sendText() {
     const input = document.getElementById('msg-input');
@@ -413,12 +454,12 @@ async function handleFileSelect(event) {
     if (!file) return;
 
     if (file.size > MAX_FILE_SIZE) {
-        alert("File 1 GB se badi hai. Maximum 1 GB allowed hai.");
+        alert("Max file size is 1 GB.");
         return;
     }
 
     if (!conn || !conn.open) {
-        alert("Partner abhi offline hai. Connect hone ke baad file bhejein.");
+        alert("Partner offline.");
         return;
     }
 
@@ -470,7 +511,7 @@ async function handleFileSelect(event) {
 }
 
 /**
- * 9. UI RENDERING & HELPERS
+ * UI RENDERING & HELPERS
  */
 function renderMessage(msg, animateAndScroll) {
     const container = document.getElementById('messages-container');
@@ -510,7 +551,7 @@ function renderMessage(msg, animateAndScroll) {
             <div class="flex items-center justify-between gap-3 bg-black/5 p-2 rounded-xl">
                 <div class="overflow-hidden">
                     <div class="font-semibold truncate text-xs">${escapeHTML(msg.fileName)}</div>
-                    <div class="text-[10px] text-slate-500">${sizeMB} MB ${isEphemeral ? '• Temp (Not saved)' : ''}</div>
+                    <div class="text-[10px] text-slate-500">${sizeMB} MB ${isEphemeral ? '• Temp' : ''}</div>
                 </div>
                 <a href="${url}" download="${escapeHTML(msg.fileName)}" class="w-8 h-8 bg-emerald-600 text-white rounded-full flex items-center justify-center shrink-0 hover:bg-emerald-700 shadow">
                     <i class="fa-solid fa-download text-xs"></i>
@@ -544,8 +585,14 @@ function setStatus(text, color) {
 function generateQR(text) {
     const qrBox = document.getElementById('qrcode-container');
     qrBox.innerHTML = '';
-    new QRCode(qrBox, { text: text, width: 185, height: 185, colorDark: "#064e3b", colorLight: "#ffffff" });
-    document.getElementById('room-id-text').innerText = text;
+    new QRCode(qrBox, {
+        text: text,
+        width: 210,
+        height: 210,
+        colorDark: "#000000",
+        colorLight: "#ffffff",
+        correctLevel: QRCode.CorrectLevel.M
+    });
 }
 
 function openQRModal() {
@@ -580,7 +627,7 @@ function hideTransferProgress() {
 }
 
 function unpairDevice() {
-    if (!confirm("Unpair karne se chat history aur connection reset ho jayega. Continue?")) return;
+    if (!confirm("Unpair device?")) return;
     if (reconnectLoop) clearInterval(reconnectLoop);
     localStorage.removeItem('zap_paired');
     localStorage.removeItem('zap_partner_id');
