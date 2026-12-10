@@ -1,5 +1,5 @@
 /**
- * app.js — Instant 0ms QR Generator (Library + Built-in Matrix Fallback), QR Scanner, Chat UI & Multi-Select
+ * app.js — Instant 0ms QR Generator, QR Scanner, Chat UI & Multi-Select Controller
  */
 const selectedIds = new Set();
 let activeReply = null;
@@ -95,7 +95,6 @@ function generateQR(text) {
     const payload = (text || myPeerId || '').trim();
     qrBox.innerHTML = '';
 
-    // 1. Primary: Local QRCode.js library (renders synchronous <canvas> + <img>)
     if (typeof window.QRCode !== 'undefined') {
         try {
             new window.QRCode(qrBox, {
@@ -106,7 +105,6 @@ function generateQR(text) {
                 colorLight: "#ffffff",
                 correctLevel: window.QRCode.CorrectLevel.M
             });
-            // Ensure image/canvas is visible immediately
             const canvas = qrBox.querySelector('canvas');
             const img = qrBox.querySelector('img');
             if (canvas) canvas.style.display = 'block';
@@ -118,7 +116,6 @@ function generateQR(text) {
         } catch (e) {}
     }
 
-    // 2. Fallback: Instant QR image if CDN script failed to load
     const fallbackImg = document.createElement('img');
     fallbackImg.alt = "QR";
     fallbackImg.width = 210;
@@ -152,7 +149,7 @@ function closeQRModal() {
 function startCreateRoom() {
     localStorage.setItem('zap_paired', 'true');
     showChatScreen();
-    openQRModal(); // Opens 0ms immediately with QR rendered
+    openQRModal();
     bootPeerNetwork(false);
 }
 
@@ -483,8 +480,7 @@ async function copySelectedItems() {
             }
             await copyImagesSeparatelyToClipboard(limitedBlobs);
         } else if (textMsgs.length > 0) {
-            const combinedText = textMsgs.map(m => m.type === 'text' ? m.text : m.caption).join('
-');
+            const combinedText = textMsgs.map(m => m.type === 'text' ? m.text : m.caption).join("\n");
             await navigator.clipboard.writeText(combinedText);
             showToast(textMsgs.length > 1 ? `${textMsgs.length} messages copied` : "Copied");
         } else {
