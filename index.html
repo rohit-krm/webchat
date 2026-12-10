@@ -7,7 +7,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <title>Zap</title>
-    
+
     <link rel="manifest" href="manifest.json">
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0%25' y1='0%25' x2='100%25' y2='100%25'%3E%3Cstop offset='0%25' stop-color='%23059669'/%3E%3Cstop offset='100%25' stop-color='%23064e3b'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='512' height='512' rx='120' fill='url(%23g)'/%3E%3Cpath d='M288 64L128 288h112l-16 160 160-224H272l16-160z' fill='%23ffffff'/%3E%3C/svg%3E">
     <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='110' fill='%23059669'/%3E%3Cpath d='M288 64L128 288h112l-16 160 160-224H272l16-160z' fill='%23ffffff'/%3E%3C/svg%3E">
@@ -37,7 +37,12 @@
         }
         #scanner-modal {
             display: none; position: fixed; inset: 0; background: #000000;
-            z-index: 50; flex-direction: column;
+            z-index: 60; flex-direction: column;
+        }
+        #qr-dialog {
+            display: none; position: fixed; inset: 0;
+            background: rgba(2, 6, 23, 0.80); backdrop-filter: blur(4px);
+            z-index: 55; align-items: center; justify-content: center; padding: 16px;
         }
         #qr-reader video { width: 100% !important; height: auto !important; border-radius: 16px; object-fit: cover; }
         .chat-bg {
@@ -66,56 +71,24 @@
             background-color: rgba(16, 185, 129, 0.14);
             border-radius: 14px;
         }
-        /* Uniform Square Preview Box (Top-aligned crop so upper portion of screenshots/photos shows cleanly) */
         .square-media-box {
-            width: 216px;
-            height: 216px;
-            border-radius: 12px;
-            overflow: hidden;
-            position: relative;
-            background: #0f172a;
-            cursor: pointer;
+            width: 216px; height: 216px; border-radius: 12px;
+            overflow: hidden; position: relative; background: #0f172a; cursor: pointer;
         }
-        .square-media-box img,
-        .square-media-box video {
-            width: 100%;
-            height: 100%;
-            object-fit: cover;
-            object-position: center 15%;
-            display: block;
+        .square-media-box img, .square-media-box video {
+            width: 100%; height: 100%; object-fit: cover; object-position: center 15%; display: block;
         }
-        /* WhatsApp-Style Grouped Multi-Image Square Grid */
         .album-grid {
-            width: 220px;
-            height: 220px;
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            grid-template-rows: 1fr 1fr;
-            gap: 2.5px;
-            border-radius: 12px;
-            overflow: hidden;
-            background: #0f172a;
-            cursor: pointer;
+            width: 220px; height: 220px;
+            display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr;
+            gap: 2.5px; border-radius: 12px; overflow: hidden; background: #0f172a; cursor: pointer;
         }
-        .album-grid.count-2 {
-            grid-template-rows: 1fr;
-        }
-        .album-cell {
-            position: relative;
-            width: 100%;
-            height: 100%;
-            overflow: hidden;
-            background: #1e293b;
-        }
-        .album-cell.span-row {
-            grid-row: span 2;
-        }
-        .album-cell img {
-            width: 100%;
-            height: 100%;
-            object-fit: cover;
-            object-position: center 15%;
-            display: block;
+        .album-grid.count-2 { grid-template-rows: 1fr; }
+        .album-cell { position: relative; width: 100%; height: 100%; overflow: hidden; background: #1e293b; }
+        .album-cell.span-row { grid-row: span 2; }
+        .album-cell img { width: 100%; height: 100%; object-fit: cover; object-position: center 15%; display: block; }
+        #qrcode-container img, #qrcode-container canvas, #qrcode-container svg {
+            display: block !important; margin: 0 auto; width: 210px !important; height: 210px !important;
         }
         ::-webkit-scrollbar { width: 4px; }
         ::-webkit-scrollbar-thumb { background: rgba(0,0,0,0.2); border-radius: 10px; }
@@ -127,7 +100,7 @@
         <!-- 1. HOME SCREEN -->
         <div id="home-screen" class="w-full h-full flex flex-col items-center justify-between p-6 bg-gradient-to-b from-slate-900 via-emerald-950 to-slate-950 text-white">
             <div class="w-full max-w-sm flex justify-end pt-1">
-                <button id="install-btn" onclick="installPWA()" class="hidden bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 px-3.5 py-1.5 rounded-full text-xs font-medium flex items-center gap-1.5 hover:bg-emerald-500/30 transition">
+                <button type="button" id="install-btn" onclick="installPWA()" class="hidden bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 px-3.5 py-1.5 rounded-full text-xs font-medium flex items-center gap-1.5 hover:bg-emerald-500/30 transition">
                     <i class="fa-solid fa-download"></i> Install
                 </button>
             </div>
@@ -162,7 +135,6 @@
 
         <!-- 2. CHAT SCREEN -->
         <div id="chat-screen" class="shadow-2xl">
-            
             <!-- Normal Header -->
             <header id="normal-header" class="bg-gradient-to-r from-emerald-900 via-emerald-800 to-teal-900 text-white px-4 py-2.5 flex items-center justify-between shadow-md z-20">
                 <div class="flex items-center gap-3 min-w-0">
@@ -212,7 +184,7 @@
                 </div>
             </header>
 
-            <!-- Multi-Select Action Header (Appears on Hold / Ctrl+Click / Right-Click) -->
+            <!-- Multi-Select Header -->
             <header id="selection-header" class="hidden bg-emerald-950 text-white px-3 py-2.5 flex items-center justify-between shadow-md z-30">
                 <div class="flex items-center gap-3">
                     <button type="button" onclick="exitSelectionMode()" class="w-8 h-8 rounded-full hover:bg-white/10 flex items-center justify-center">
@@ -245,7 +217,7 @@
                 </div>
             </header>
 
-            <!-- Scrollable Messages Area -->
+            <!-- Messages Stream -->
             <main id="messages-container" class="overflow-y-auto overscroll-contain p-3 space-y-2 chat-bg min-h-0"></main>
 
             <!-- Bottom Dock -->
@@ -287,7 +259,7 @@
                             oninput="handleInputTyping(this)"
                             onkeydown="if(event.key==='Enter' && !event.shiftKey){ event.preventDefault(); sendText(); }"
                             class="flex-1 min-w-0 bg-transparent text-[15px] text-slate-800 focus:outline-none resize-none max-h-24 py-1 leading-snug"></textarea>
-                        
+
                         <button type="button" id="mic-btn" onclick="toggleSpeechToText()" title="Voice to Text" class="w-8 h-8 rounded-full text-slate-500 hover:bg-slate-100 flex items-center justify-center shrink-0 transition">
                             <i id="mic-icon" class="fa-solid fa-microphone text-base"></i>
                         </button>
@@ -301,7 +273,7 @@
         </div>
     </div>
 
-    <!-- ALBUM GALLERY DRAWER (Opens on tapping a grouped photo message) -->
+    <!-- ALBUM GALLERY MODAL -->
     <div id="album-modal" class="hidden fixed inset-0 bg-slate-950/95 z-40 flex flex-col">
         <div class="px-4 py-3 flex items-center justify-between text-white bg-slate-900 border-b border-white/10">
             <div class="flex items-center gap-3">
@@ -325,7 +297,7 @@
         <div id="album-grid-list" class="flex-1 overflow-y-auto p-3 grid grid-cols-2 sm:grid-cols-3 gap-2.5 content-start"></div>
     </div>
 
-    <!-- FULL-SCREEN MEDIA LIGHTBOX (WhatsApp-style zoom/preview with Prev/Next navigation) -->
+    <!-- LIGHTBOX MODAL -->
     <div id="lightbox-modal" class="hidden fixed inset-0 bg-black/95 z-50 flex flex-col">
         <div class="px-4 py-3 flex items-center justify-between text-white bg-black/60 border-b border-white/10">
             <div class="min-w-0 pr-3 flex items-center gap-2">
@@ -347,7 +319,7 @@
         <div id="lb-stage" class="relative flex-1 flex items-center justify-center p-3 overflow-hidden" onclick="if(event.target===this) closeLightbox()"></div>
     </div>
 
-    <!-- CONTEXT MENU (Right-Click on Desktop/Laptop) -->
+    <!-- CONTEXT MENU -->
     <div id="context-menu" class="hidden fixed bg-white rounded-xl shadow-2xl border border-slate-200 py-1.5 w-44 text-slate-700 text-sm z-50">
         <button type="button" onclick="ctxAction('select')" class="w-full text-left px-3.5 py-2 hover:bg-slate-100 flex items-center gap-2.5">
             <i class="fa-regular fa-square-check text-emerald-600"></i> Select
@@ -366,7 +338,7 @@
         </button>
     </div>
 
-    <!-- TOAST NOTIFICATION -->
+    <!-- TOAST -->
     <div id="toast" class="hidden fixed top-16 left-1/2 -translate-x-1/2 bg-slate-900/95 text-white text-xs font-medium px-4 py-2 rounded-full shadow-xl border border-white/10 z-50"></div>
 
     <!-- QR SCANNER OVERLAY -->
@@ -386,7 +358,7 @@
     </div>
 
     <!-- QR CODE DIALOG -->
-    <div id="qr-dialog" class="hidden fixed inset-0 bg-slate-950/75 backdrop-blur-sm z-40 flex items-center justify-center p-4">
+    <div id="qr-dialog" onclick="if(event.target===this) closeQRModal()">
         <div class="bg-white rounded-3xl p-6 max-w-xs w-full text-center shadow-2xl space-y-4">
             <h3 class="font-bold text-slate-800 text-lg">Scan QR</h3>
             <div id="qrcode-container" class="flex justify-center items-center p-4 bg-white border-2 border-slate-100 rounded-2xl min-h-[242px]"></div>
@@ -396,6 +368,10 @@
         </div>
     </div>
 
-    <script src="app.js?v=7"></script>
+    <!-- Modular Scripts (Order matters: storage -> webrtc -> media -> app) -->
+    <script src="storage.js?v=8"></script>
+    <script src="webrtc.js?v=8"></script>
+    <script src="media.js?v=8"></script>
+    <script src="app.js?v=8"></script>
 </body>
 </html>

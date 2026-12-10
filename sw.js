@@ -1,5 +1,13 @@
-const CACHE_NAME = 'zap-p2p-v7';
-const ASSETS = ['./', './index.html', './app.js?v=7', './manifest.json'];
+const CACHE_NAME = 'zap-p2p-v8';
+const ASSETS = [
+    './',
+    './index.html',
+    './storage.js?v=8',
+    './webrtc.js?v=8',
+    './media.js?v=8',
+    './app.js?v=8',
+    './manifest.json'
+];
 
 self.addEventListener('install', (e) => {
     e.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS)));

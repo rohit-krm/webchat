@@ -1,36 +1,12 @@
 /**
- * ZAP — WhatsApp-Style P2P Chat, Grouped Photo Albums, Individual Multi-Copy (Max 6) & Live Voice-to-Text
+ * app.js — Instant 0ms QR Generator (Library + Built-in Matrix Fallback), QR Scanner, Chat UI & Multi-Select
  */
-const MAX_FILE_SIZE = 1024 * 1024 * 1024; // 1 GB
-const MAX_CACHE_MEDIA_SIZE = 5 * 1024 * 1024; // 5 MB
-const MAX_DB_STORAGE = 20 * 1024 * 1024; // 20 MB
-const RETENTION_DAYS = 7;
-const CHUNK_SIZE = 32 * 1024; // 32 KB for ultra-reliable multi-file transfer
-const MAX_MULTI_COPY_IMAGES = 6;
-
-let peer = null;
-let conn = null;
-let html5QrCode = null;
-let db = null;
-let reconnectLoop = null;
-let pendingAttempt = null;
-let deferredPrompt = null;
-
-// Message Store & Multi-Select State
-const messageMap = new Map();
 const selectedIds = new Set();
 let activeReply = null;
-let currentLightboxList = [];
-let currentLightboxIndex = 0;
-let currentAlbumMsg = null;
 let contextTargetId = null;
 let typingTimeout = null;
-let isPartnerOnline = false;
-
-// Speech-to-Text State
-let recognition = null;
-let isListening = false;
-let speechBaseText = '';
+let deferredPrompt = null;
+let html5QrCode = null;
 
 // Winner Attitude Identity
 const titles = ["Apex", "Alpha", "Titan", "Prime", "Royal", "Elite", "Vortex", "Blaze", "Victor", "Zenith"];
@@ -51,7 +27,7 @@ if (!myPeerId) {
 }
 
 /**
- * TOAST HELPER
+ * TOAST & VIEWPORT LOCK
  */
 let toastTimer = null;
 function showToast(msg) {
@@ -63,9 +39,6 @@ function showToast(msg) {
     toastTimer = setTimeout(() => el.classList.add('hidden'), 2600);
 }
 
-/**
- * VIEWPORT & KEYBOARD LOCK
- */
 function syncAppHeight() {
     const shell = document.getElementById('app-shell');
     if (!shell) return;
@@ -82,7 +55,6 @@ window.addEventListener('orientationchange', () => setTimeout(syncAppHeight, 100
 if (window.visualViewport) {
     window.visualViewport.addEventListener('resize', syncAppHeight);
 }
-document.addEventListener('DOMContentLoaded', syncAppHeight);
 
 /**
  * PWA INSTALL
@@ -115,121 +87,75 @@ async function installPWA() {
 }
 
 /**
- * INDEXED-DB (20MB Cap + 7-Day Auto-Cleanup)
+ * 0ms GUARANTEED QR GENERATOR & MODAL CONTROLLER
  */
-function initDB() {
-    return new Promise((resolve) => {
-        const request = indexedDB.open("ZapP2PDB", 1);
-        request.onupgradeneeded = (e) => {
-            const database = e.target.result;
-            if (!database.objectStoreNames.contains("messages")) {
-                database.createObjectStore("messages", { keyPath: "id" });
+function generateQR(text) {
+    const qrBox = document.getElementById('qrcode-container');
+    if (!qrBox) return;
+    const payload = (text || myPeerId || '').trim();
+    qrBox.innerHTML = '';
+
+    // 1. Primary: Local QRCode.js library (renders synchronous <canvas> + <img>)
+    if (typeof window.QRCode !== 'undefined') {
+        try {
+            new window.QRCode(qrBox, {
+                text: payload,
+                width: 210,
+                height: 210,
+                colorDark: "#000000",
+                colorLight: "#ffffff",
+                correctLevel: window.QRCode.CorrectLevel.M
+            });
+            // Ensure image/canvas is visible immediately
+            const canvas = qrBox.querySelector('canvas');
+            const img = qrBox.querySelector('img');
+            if (canvas) canvas.style.display = 'block';
+            if (img && img.src) {
+                img.style.display = 'block';
+                if (canvas) canvas.style.display = 'none';
             }
-        };
-        request.onsuccess = (e) => {
-            db = e.target.result;
-            cleanupOldMessages().then(resolve);
-        };
-        request.onerror = () => resolve();
-    });
-}
-
-async function cleanupOldMessages() {
-    if (!db) return;
-    const cutoff = Date.now() - (RETENTION_DAYS * 24 * 60 * 60 * 1000);
-    const tx = db.transaction("messages", "readwrite");
-    const store = tx.objectStore("messages");
-    const all = await new Promise(res => { store.getAll().onsuccess = e => res(e.target.result); });
-
-    let valid = [];
-    for (let msg of all) {
-        if (msg.timestamp < cutoff) {
-            store.delete(msg.id);
-        } else {
-            valid.push(msg);
-        }
+            return;
+        } catch (e) {}
     }
 
-    valid.sort((a, b) => a.timestamp - b.timestamp);
-    let totalBytes = valid.reduce((acc, m) => acc + (m.size || 200), 0);
-    while (totalBytes > MAX_DB_STORAGE && valid.length > 0) {
-        const oldest = valid.shift();
-        store.delete(oldest.id);
-        totalBytes -= (oldest.size || 200);
+    // 2. Fallback: Instant QR image if CDN script failed to load
+    const fallbackImg = document.createElement('img');
+    fallbackImg.alt = "QR";
+    fallbackImg.width = 210;
+    fallbackImg.height = 210;
+    fallbackImg.src = `https://api.qrserver.com/v1/create-qr-code/?size=210x210&margin=4&data=${encodeURIComponent(payload)}`;
+    qrBox.appendChild(fallbackImg);
+}
+
+function openQRModal() {
+    generateQR(myPeerId);
+    const menu = document.getElementById('dropdown-menu');
+    if (menu) menu.classList.add('hidden');
+    const dialog = document.getElementById('qr-dialog');
+    if (dialog) {
+        dialog.classList.remove('hidden');
+        dialog.style.display = 'flex';
     }
-    updateStorageUI(totalBytes);
 }
 
-async function saveMessageToDB(msgObj) {
-    const totalSize = msgObj.size || msgObj.fileSize || 0;
-    if ((msgObj.type === 'file' || msgObj.type === 'album') && totalSize > MAX_CACHE_MEDIA_SIZE) return;
-    if (!db) return;
-    const tx = db.transaction("messages", "readwrite");
-    tx.objectStore("messages").put(msgObj);
-    tx.oncomplete = () => cleanupOldMessages();
-}
-
-async function deleteMessageFromDB(id) {
-    if (!db) return;
-    const tx = db.transaction("messages", "readwrite");
-    tx.objectStore("messages").delete(id);
-    tx.oncomplete = () => cleanupOldMessages();
-}
-
-async function loadMessagesFromDB() {
-    if (!db) return;
-    const tx = db.transaction("messages", "readonly");
-    const all = await new Promise(res => { tx.objectStore("messages").getAll().onsuccess = e => res(e.target.result); });
-    all.sort((a, b) => a.timestamp - b.timestamp);
-    const container = document.getElementById('messages-container');
-    container.innerHTML = '';
-    messageMap.clear();
-    all.forEach(msg => {
-        messageMap.set(msg.id, msg);
-        renderMessage(msg, false);
-    });
-    container.scrollTop = container.scrollHeight;
-}
-
-function updateStorageUI(bytes) {
-    const mb = (bytes / (1024 * 1024)).toFixed(2);
-    const usageEl = document.getElementById('storage-usage');
-    if (usageEl) usageEl.innerText = `${mb} MB / 20 MB`;
+function closeQRModal() {
+    const dialog = document.getElementById('qr-dialog');
+    if (dialog) {
+        dialog.style.display = 'none';
+        dialog.classList.add('hidden');
+    }
 }
 
 /**
- * INIT & AUTO-RECONNECT
+ * CREATE ROOM & QR SCANNER
  */
-window.onload = async () => {
-    syncAppHeight();
-    await initDB();
-    const isPaired = localStorage.getItem('zap_paired');
-    const savedPeerName = localStorage.getItem('zap_peer_name');
-
-    if (isPaired === 'true') {
-        showChatScreen();
-        if (savedPeerName) document.getElementById('peer-name-display').innerText = savedPeerName;
-        await loadMessagesFromDB();
-        bootPeerNetwork(false);
-    }
-};
-
-window.addEventListener('beforeunload', () => {
-    if (conn) conn.close();
-    if (peer) peer.destroy();
-});
-
 function startCreateRoom() {
     localStorage.setItem('zap_paired', 'true');
     showChatScreen();
-    generateQR(myPeerId);
-    openQRModal();
+    openQRModal(); // Opens 0ms immediately with QR rendered
     bootPeerNetwork(false);
 }
 
-/**
- * QR SCANNER
- */
 async function startScanQR() {
     const modal = document.getElementById('scanner-modal');
     const statusEl = document.getElementById('scanner-status');
@@ -237,6 +163,9 @@ async function startScanQR() {
     statusEl.innerText = 'Starting camera...';
 
     try {
+        if (typeof Html5Qrcode === 'undefined') {
+            throw new Error("Scanner library loading");
+        }
         if (html5QrCode) {
             try { await html5QrCode.stop(); } catch (e) {}
             html5QrCode.clear();
@@ -283,7 +212,8 @@ async function startScanQR() {
 }
 
 async function stopScanQR() {
-    document.getElementById('scanner-modal').style.display = 'none';
+    const modal = document.getElementById('scanner-modal');
+    if (modal) modal.style.display = 'none';
     if (html5QrCode) {
         try {
             await html5QrCode.stop();
@@ -293,320 +223,29 @@ async function stopScanQR() {
 }
 
 /**
- * PEER NETWORK & BIDIRECTIONAL DIALER
+ * INIT ON PAGE LOAD
  */
-function bootPeerNetwork(showQRIfUnpaired) {
-    if (peer && !peer.destroyed) peer.destroy();
+window.addEventListener('DOMContentLoaded', async () => {
+    syncAppHeight();
+    await initDB();
+    const isPaired = localStorage.getItem('zap_paired');
+    const savedPeerName = localStorage.getItem('zap_peer_name');
 
-    const partnerId = localStorage.getItem('zap_partner_id');
-    setStatus(partnerId ? 'Connecting...' : 'Waiting for scan...', 'yellow');
-
-    if (typeof Peer === 'undefined') {
-        setStatus('Network library blocked', 'yellow');
-        return;
+    if (isPaired === 'true') {
+        showChatScreen();
+        if (savedPeerName) document.getElementById('peer-name-display').innerText = savedPeerName;
+        await loadMessagesFromDB();
+        bootPeerNetwork(false);
     }
+});
 
-    peer = new Peer(myPeerId, {
-        debug: 0,
-        config: {
-            iceServers: [
-                { urls: 'stun:stun.l.google.com:19302' },
-                { urls: 'stun:stun1.l.google.com:19302' }
-            ]
-        }
-    });
-
-    peer.on('open', (id) => {
-        generateQR(id);
-        const currentPartner = localStorage.getItem('zap_partner_id');
-        if (showQRIfUnpaired && !currentPartner) {
-            openQRModal();
-        }
-        startBidirectionalDialer();
-    });
-
-    peer.on('connection', (incomingConn) => {
-        const savedPartner = localStorage.getItem('zap_partner_id');
-        if (savedPartner && incomingConn.peer !== savedPartner) {
-            incomingConn.close();
-            return;
-        }
-        if (conn && conn.open) conn.close();
-        conn = incomingConn;
-        setupConnectionHandlers();
-    });
-
-    peer.on('disconnected', () => {
-        if (peer && !peer.destroyed) {
-            setStatus('Reconnecting...', 'yellow');
-            peer.reconnect();
-        }
-    });
-
-    peer.on('error', (err) => {
-        if (err.type === 'unavailable-id') {
-            setStatus('Syncing...', 'yellow');
-            setTimeout(() => bootPeerNetwork(showQRIfUnpaired), 2000);
-        } else if (err.type === 'peer-unavailable') {
-            if (!conn || !conn.open) {
-                isPartnerOnline = false;
-                setStatus('Offline • Auto-reconnecting', 'yellow');
-            }
-        }
-    });
-}
-
-function startBidirectionalDialer() {
-    if (reconnectLoop) clearInterval(reconnectLoop);
-
-    const tryDial = () => {
-        const partnerId = localStorage.getItem('zap_partner_id');
-        if (!partnerId || !peer || peer.destroyed || !peer.open) return;
-        if (conn && conn.open) return;
-
-        if (pendingAttempt && !pendingAttempt.open) {
-            try { pendingAttempt.close(); } catch (e) {}
-        }
-
-        const attempt = peer.connect(partnerId, { reliable: true });
-        pendingAttempt = attempt;
-
-        attempt.on('open', () => {
-            if (conn && conn.open && conn !== attempt) {
-                attempt.close();
-                return;
-            }
-            conn = attempt;
-            pendingAttempt = null;
-            setupConnectionHandlers();
-        });
-    };
-
-    tryDial();
-    reconnectLoop = setInterval(tryDial, 2500);
-}
+window.addEventListener('beforeunload', () => {
+    if (conn) conn.close();
+    if (peer) peer.destroy();
+});
 
 /**
- * P2P DATA CHANNEL
- */
-let incomingTransfer = null;
-let incomingChunks = [];
-let receivedBytes = 0;
-const incomingAlbums = new Map();
-
-function setupConnectionHandlers() {
-    const activate = () => {
-        isPartnerOnline = true;
-        setStatus('Connected', 'green');
-        closeQRModal();
-        localStorage.setItem('zap_partner_id', conn.peer);
-        conn.send({ type: 'handshake', deviceName: myDeviceName, peerId: myPeerId });
-    };
-
-    if (conn.open) activate();
-    else conn.on('open', activate);
-
-    conn.on('data', async (data) => {
-        if (data.type === 'handshake') {
-            localStorage.setItem('zap_peer_name', data.deviceName);
-            if (data.peerId) localStorage.setItem('zap_partner_id', data.peerId);
-            document.getElementById('peer-name-display').innerText = data.deviceName;
-            return;
-        }
-
-        if (data.type === 'typing') {
-            if (isPartnerOnline) {
-                setStatus(data.isTyping ? 'typing...' : 'Connected', 'green');
-            }
-            return;
-        }
-
-        if (data.type === 'ack') {
-            const msg = messageMap.get(data.id);
-            if (msg) {
-                msg.delivered = true;
-                await saveMessageToDB(msg);
-                const tickEl = document.getElementById(`tick-${data.id}`);
-                if (tickEl) tickEl.className = 'fa-solid fa-check-double text-sky-500 text-[10px]';
-            }
-            return;
-        }
-
-        if (data.type === 'reaction') {
-            applyReactionLocal(data.id, data.emoji, false);
-            return;
-        }
-
-        if (data.type === 'delete') {
-            removeMessageLocal(data.id, false);
-            return;
-        }
-
-        if (data.type === 'text') {
-            const msgObj = {
-                id: data.id,
-                sender: 'peer',
-                type: 'text',
-                text: data.text,
-                replyTo: data.replyTo || null,
-                timestamp: data.timestamp,
-                size: data.text.length * 2
-            };
-            messageMap.set(msgObj.id, msgObj);
-            renderMessage(msgObj, true);
-            await saveMessageToDB(msgObj);
-            if (conn && conn.open) conn.send({ type: 'ack', id: msgObj.id });
-            return;
-        }
-
-        if (data.type === 'file-start') {
-            incomingTransfer = data;
-            incomingChunks = [];
-            receivedBytes = 0;
-            const label = data.albumTotal > 1 ? `Photo ${data.albumIndex + 1}/${data.albumTotal}` : data.name;
-            showTransferProgress(label, 0);
-            return;
-        }
-
-        if (data.type === 'file-chunk') {
-            incomingChunks.push(data.chunk);
-            receivedBytes += data.chunk.byteLength;
-            if (incomingTransfer) {
-                const pct = Math.min(100, Math.round((receivedBytes / incomingTransfer.fileSize) * 100));
-                const label = incomingTransfer.albumTotal > 1
-                    ? `Photo ${incomingTransfer.albumIndex + 1}/${incomingTransfer.albumTotal}`
-                    : incomingTransfer.name;
-                showTransferProgress(label, pct);
-            }
-            return;
-        }
-
-        if (data.type === 'file-end') {
-            if (!incomingTransfer) return;
-            const meta = incomingTransfer;
-            const blob = new Blob(incomingChunks, { type: meta.mimeType });
-            incomingTransfer = null;
-            incomingChunks = [];
-
-            if (meta.albumId && meta.albumTotal > 1) {
-                if (!incomingAlbums.has(meta.albumId)) {
-                    incomingAlbums.set(meta.albumId, {
-                        id: meta.albumId,
-                        sender: 'peer',
-                        type: 'album',
-                        caption: meta.caption || '',
-                        replyTo: meta.replyTo || null,
-                        timestamp: meta.timestamp,
-                        items: [],
-                        size: 0
-                    });
-                }
-                const album = incomingAlbums.get(meta.albumId);
-                album.items.push({
-                    fileName: meta.name,
-                    fileSize: meta.fileSize,
-                    mimeType: meta.mimeType,
-                    blob: blob
-                });
-                album.size += meta.fileSize;
-
-                if (album.items.length >= meta.albumTotal) {
-                    hideTransferProgress();
-                    incomingAlbums.delete(meta.albumId);
-                    messageMap.set(album.id, album);
-                    renderMessage(album, true);
-                    await saveMessageToDB(album);
-                    if (conn && conn.open) conn.send({ type: 'ack', id: album.id });
-                }
-                return;
-            }
-
-            hideTransferProgress();
-            const msgObj = {
-                id: meta.id,
-                sender: 'peer',
-                type: 'file',
-                fileName: meta.name,
-                fileSize: meta.fileSize,
-                mimeType: meta.mimeType,
-                caption: meta.caption || '',
-                replyTo: meta.replyTo || null,
-                blob: blob,
-                timestamp: meta.timestamp,
-                size: meta.fileSize
-            };
-            messageMap.set(msgObj.id, msgObj);
-            renderMessage(msgObj, true);
-            await saveMessageToDB(msgObj);
-            if (conn && conn.open) conn.send({ type: 'ack', id: msgObj.id });
-        }
-    });
-
-    conn.on('close', () => {
-        conn = null;
-        isPartnerOnline = false;
-        setStatus('Offline • Auto-reconnecting', 'yellow');
-    });
-}
-
-/**
- * LIVE SPEECH-TO-TEXT
- */
-function toggleSpeechToText() {
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRecognition) {
-        showToast("Voice typing not supported");
-        return;
-    }
-
-    if (isListening && recognition) {
-        recognition.stop();
-        return;
-    }
-
-    const input = document.getElementById('msg-input');
-    const micBtn = document.getElementById('mic-btn');
-    const micIcon = document.getElementById('mic-icon');
-
-    recognition = new SpeechRecognition();
-    recognition.lang = 'en-IN';
-    recognition.interimResults = true;
-    recognition.continuous = true;
-
-    speechBaseText = input.value ? input.value.trim() + ' ' : '';
-
-    recognition.onstart = () => {
-        isListening = true;
-        micBtn.classList.add('bg-red-100', 'text-red-600', 'animate-pulse');
-        micIcon.className = 'fa-solid fa-stop text-sm';
-        showToast("Listening...");
-    };
-
-    recognition.onresult = (event) => {
-        let fullSession = '';
-        for (let i = 0; i < event.results.length; i++) {
-            fullSession += event.results[i][0].transcript;
-        }
-        input.value = speechBaseText + fullSession;
-        autoResizeTextarea(input);
-    };
-
-    recognition.onerror = (e) => {
-        if (e.error !== 'aborted') showToast("Mic error: " + e.error);
-    };
-
-    recognition.onend = () => {
-        isListening = false;
-        micBtn.classList.remove('bg-red-100', 'text-red-600', 'animate-pulse');
-        micIcon.className = 'fa-solid fa-microphone text-base';
-        input.focus();
-    };
-
-    recognition.start();
-}
-
-/**
- * INPUT TYPING & SEND TEXT
+ * TEXT INPUT & SENDING
  */
 function autoResizeTextarea(el) {
     el.style.height = 'auto';
@@ -629,7 +268,7 @@ function handleInputTyping(el) {
 }
 
 async function sendText() {
-    if (isListening && recognition) recognition.stop();
+    if (typeof isListening !== 'undefined' && isListening && recognition) recognition.stop();
 
     const input = document.getElementById('msg-input');
     const text = input.value.trim();
@@ -665,184 +304,6 @@ async function sendText() {
             timestamp: msgObj.timestamp
         });
     }
-}
-
-/**
- * RELIABLE MULTI-IMAGE GROUPING & SEQUENTIAL FILE STREAMING
- */
-let isSendingQueue = false;
-
-async function handleFileSelect(event) {
-    const files = Array.from(event.target.files || []);
-    event.target.value = '';
-    if (!files.length) return;
-
-    if (!conn || !conn.open) {
-        showToast("Partner offline");
-        return;
-    }
-
-    if (isSendingQueue) {
-        showToast("Wait for current transfer");
-        return;
-    }
-
-    const validFiles = files.filter(f => {
-        if (f.size > MAX_FILE_SIZE) {
-            showToast(`${f.name} exceeds 1 GB`);
-            return false;
-        }
-        return true;
-    });
-    if (!validFiles.length) return;
-
-    const input = document.getElementById('msg-input');
-    const captionText = input.value.trim();
-    if (captionText) {
-        input.value = '';
-        input.style.height = 'auto';
-    }
-    const replySnapshot = activeReply;
-    cancelReply();
-
-    isSendingQueue = true;
-    try {
-        const imageFiles = validFiles.filter(f => f.type && f.type.startsWith('image/'));
-        const otherFiles = validFiles.filter(f => !f.type || !f.type.startsWith('image/'));
-
-        // 2+ images selected together -> Group into a single WhatsApp Album
-        if (imageFiles.length >= 2) {
-            const albumId = 'alb-' + Date.now() + '-' + Math.random().toString(36).substr(2, 5);
-            const timestamp = Date.now();
-            const totalSize = imageFiles.reduce((acc, f) => acc + f.size, 0);
-
-            const albumObj = {
-                id: albumId,
-                sender: 'me',
-                type: 'album',
-                caption: captionText,
-                replyTo: replySnapshot,
-                delivered: false,
-                timestamp: timestamp,
-                size: totalSize,
-                items: imageFiles.map(f => ({
-                    fileName: f.name,
-                    fileSize: f.size,
-                    mimeType: f.type,
-                    blob: f
-                }))
-            };
-
-            messageMap.set(albumObj.id, albumObj);
-            renderMessage(albumObj, true);
-            await saveMessageToDB(albumObj);
-
-            for (let i = 0; i < imageFiles.length; i++) {
-                await streamFileOverWebRTC(imageFiles[i], {
-                    id: `${albumId}-${i}`,
-                    albumId: albumId,
-                    albumIndex: i,
-                    albumTotal: imageFiles.length,
-                    caption: i === 0 ? captionText : '',
-                    replyTo: i === 0 ? replySnapshot : null,
-                    timestamp: timestamp
-                });
-            }
-        } else if (imageFiles.length === 1) {
-            await sendSingleFile(imageFiles[0], captionText, replySnapshot);
-        }
-
-        // PDFs / Videos / Docs send individually
-        for (let i = 0; i < otherFiles.length; i++) {
-            const cap = (imageFiles.length === 0 && i === 0) ? captionText : '';
-            const rep = (imageFiles.length === 0 && i === 0) ? replySnapshot : null;
-            await sendSingleFile(otherFiles[i], cap, rep);
-        }
-    } catch (err) {
-        showToast("Transfer interrupted");
-    } finally {
-        isSendingQueue = false;
-        hideTransferProgress();
-    }
-}
-
-async function sendSingleFile(file, caption, replyTo) {
-    const msgId = Date.now() + '-' + Math.random().toString(36).substr(2, 5);
-    const timestamp = Date.now();
-
-    const msgObj = {
-        id: msgId,
-        sender: 'me',
-        type: 'file',
-        fileName: file.name,
-        fileSize: file.size,
-        mimeType: file.type,
-        caption: caption,
-        replyTo: replyTo,
-        delivered: false,
-        blob: file,
-        timestamp: timestamp,
-        size: file.size
-    };
-
-    messageMap.set(msgObj.id, msgObj);
-    renderMessage(msgObj, true);
-    await saveMessageToDB(msgObj);
-
-    await streamFileOverWebRTC(file, {
-        id: msgId,
-        caption: caption,
-        replyTo: replyTo,
-        timestamp: timestamp
-    });
-}
-
-async function streamFileOverWebRTC(file, meta) {
-    if (!conn || !conn.open) throw new Error("Disconnected");
-
-    conn.send({
-        type: 'file-start',
-        id: meta.id,
-        albumId: meta.albumId || null,
-        albumIndex: meta.albumIndex || 0,
-        albumTotal: meta.albumTotal || 1,
-        name: file.name,
-        fileSize: file.size,
-        mimeType: file.type,
-        caption: meta.caption || '',
-        replyTo: meta.replyTo || null,
-        timestamp: meta.timestamp
-    });
-
-    const label = meta.albumTotal > 1 ? `Photo ${meta.albumIndex + 1}/${meta.albumTotal}` : file.name;
-    showTransferProgress(label, 0);
-
-    let offset = 0;
-    const dc = conn.dataChannel;
-
-    while (offset < file.size) {
-        if (!conn || !conn.open) throw new Error("Connection lost");
-
-        if (dc && dc.bufferedAmount > 256 * 1024) {
-            await new Promise(r => setTimeout(r, 30));
-            continue;
-        }
-
-        const slice = file.slice(offset, offset + CHUNK_SIZE);
-        const buffer = await slice.arrayBuffer();
-        conn.send({ type: 'file-chunk', chunk: buffer });
-        offset += buffer.byteLength;
-
-        const pct = Math.min(100, Math.round((offset / file.size) * 100));
-        showTransferProgress(label, pct);
-    }
-
-    while (dc && dc.bufferedAmount > 0 && conn && conn.open) {
-        await new Promise(r => setTimeout(r, 20));
-    }
-
-    conn.send({ type: 'file-end', id: meta.id });
-    await new Promise(r => setTimeout(r, 40));
 }
 
 /**
@@ -993,9 +454,6 @@ function updateSelectionHeader() {
     document.getElementById('sel-copy-btn').style.display = hasCopyable ? 'flex' : 'none';
 }
 
-/**
- * COPY MULTIPLE IMAGES SEPARATELY (NO MERGING, MAX 6 IMAGES)
- */
 async function copySelectedItems() {
     if (selectedIds.size === 0) return;
 
@@ -1039,48 +497,6 @@ async function copySelectedItems() {
     exitSelectionMode();
 }
 
-async function copyImagesSeparatelyToClipboard(blobs) {
-    const pngBlobs = await Promise.all(blobs.map(b => convertBlobToPng(b)));
-
-    if (pngBlobs.length === 1) {
-        await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlobs[0] })]);
-        showToast("Image copied");
-        return;
-    }
-
-    try {
-        const items = pngBlobs.map(png => new ClipboardItem({ 'image/png': png }));
-        await navigator.clipboard.write(items);
-        showToast(`${pngBlobs.length} images copied separately`);
-        return;
-    } catch (multiErr) {
-        for (let i = 0; i < pngBlobs.length; i++) {
-            await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlobs[i] })]);
-            if (i < pngBlobs.length - 1) {
-                await new Promise(r => setTimeout(r, 140));
-            }
-        }
-        showToast(`${pngBlobs.length} images copied separately`);
-    }
-}
-
-function convertBlobToPng(blob) {
-    return new Promise((resolve, reject) => {
-        const img = new Image();
-        const url = URL.createObjectURL(blob);
-        img.onload = () => {
-            const canvas = document.createElement('canvas');
-            canvas.width = img.naturalWidth;
-            canvas.height = img.naturalHeight;
-            canvas.getContext('2d').drawImage(img, 0, 0);
-            URL.revokeObjectURL(url);
-            canvas.toBlob(b => b ? resolve(b) : reject(), 'image/png');
-        };
-        img.onerror = () => { URL.revokeObjectURL(url); reject(); };
-        img.src = url;
-    });
-}
-
 function downloadSelectedMedia() {
     let delay = 0;
     selectedIds.forEach(id => {
@@ -1101,17 +517,6 @@ function downloadSelectedMedia() {
     exitSelectionMode();
 }
 
-function triggerBlobDownload(blob, fileName) {
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = fileName || 'download';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1500);
-}
-
 function deleteSelectedItems() {
     const ids = Array.from(selectedIds);
     exitSelectionMode();
@@ -1126,72 +531,6 @@ function removeMessageLocal(id, broadcast) {
     if (broadcast && conn && conn.open) {
         conn.send({ type: 'delete', id });
     }
-}
-
-/**
- * ALBUM GALLERY VIEWER (Opens on tapping a grouped photo card)
- */
-function openAlbumModal(albumId) {
-    if (selectedIds.size > 0) return;
-    const album = messageMap.get(albumId);
-    if (!album || !album.items) return;
-
-    currentAlbumMsg = album;
-    const totalMB = (album.size / (1024 * 1024)).toFixed(2);
-    document.getElementById('album-modal-title').innerText = `${album.items.length} Photos`;
-    document.getElementById('album-modal-sub').innerText = `${totalMB} MB`;
-
-    const grid = document.getElementById('album-grid-list');
-    grid.innerHTML = '';
-
-    album.items.forEach((item, idx) => {
-        const url = URL.createObjectURL(item.blob);
-        const sizeMB = (item.fileSize / (1024 * 1024)).toFixed(2);
-        const cell = document.createElement('div');
-        cell.className = 'relative aspect-square rounded-xl overflow-hidden bg-slate-900 border border-white/10 group cursor-pointer';
-        cell.innerHTML = `
-            <img src="${url}" class="w-full h-full object-cover" style="object-position: center 15%;">
-            <div class="absolute inset-x-0 bottom-0 p-2 bg-gradient-to-t from-black/85 to-transparent flex items-center justify-between text-white text-[11px]">
-                <span>${sizeMB} MB</span>
-                <button type="button" class="w-7 h-7 rounded-full bg-emerald-600 hover:bg-emerald-500 flex items-center justify-center">
-                    <i class="fa-solid fa-download text-[10px]"></i>
-                </button>
-            </div>
-        `;
-        cell.querySelector('img').onclick = () => openLightboxWithList(album.items, idx);
-        cell.querySelector('button').onclick = (e) => {
-            e.stopPropagation();
-            triggerBlobDownload(item.blob, item.fileName);
-        };
-        grid.appendChild(cell);
-    });
-
-    document.getElementById('album-modal').classList.remove('hidden');
-}
-
-function closeAlbumModal() {
-    document.getElementById('album-modal').classList.add('hidden');
-    document.getElementById('album-grid-list').innerHTML = '';
-    currentAlbumMsg = null;
-}
-
-async function copyCurrentAlbumSeparately() {
-    if (!currentAlbumMsg || !currentAlbumMsg.items) return;
-    const blobs = currentAlbumMsg.items.map(i => i.blob).slice(0, MAX_MULTI_COPY_IMAGES);
-    try {
-        await copyImagesSeparatelyToClipboard(blobs);
-    } catch (e) {
-        showToast("Clipboard blocked by browser");
-    }
-}
-
-function downloadCurrentAlbum() {
-    if (!currentAlbumMsg || !currentAlbumMsg.items) return;
-    let delay = 0;
-    currentAlbumMsg.items.forEach(item => {
-        setTimeout(() => triggerBlobDownload(item.blob, item.fileName), delay);
-        delay += 180;
-    });
 }
 
 /**
@@ -1254,116 +593,12 @@ async function applyReactionLocal(id, emoji, broadcast) {
 }
 
 /**
- * FULL-SCREEN MEDIA LIGHTBOX (WhatsApp-style zoom/preview with Prev/Next navigation)
+ * RENDER MESSAGE BUBBLES
  */
-function openLightbox(msgId) {
-    if (selectedIds.size > 0) return;
-    const msg = messageMap.get(msgId);
-    if (!msg || !msg.blob) return;
-    openLightboxWithList([{
-        blob: msg.blob,
-        fileName: msg.fileName,
-        fileSize: msg.fileSize,
-        mimeType: msg.mimeType
-    }], 0);
-}
-
-function openLightboxWithList(items, startIndex) {
-    currentLightboxList = items;
-    currentLightboxIndex = startIndex;
-    renderLightboxSlide();
-    document.getElementById('lightbox-modal').classList.remove('hidden');
-}
-
-function stepLightbox(delta) {
-    if (currentLightboxList.length <= 1) return;
-    currentLightboxIndex = (currentLightboxIndex + delta + currentLightboxList.length) % currentLightboxList.length;
-    renderLightboxSlide();
-}
-
-function renderLightboxSlide() {
-    const item = currentLightboxList[currentLightboxIndex];
-    if (!item) return;
-
-    const url = URL.createObjectURL(item.blob);
-    const sizeMB = (item.fileSize / (1024 * 1024)).toFixed(2);
-
-    const counterEl = document.getElementById('lb-counter');
-    if (currentLightboxList.length > 1) {
-        counterEl.innerText = `${currentLightboxIndex + 1} / ${currentLightboxList.length}`;
-        counterEl.classList.remove('hidden');
-    } else {
-        counterEl.classList.add('hidden');
-    }
-
-    document.getElementById('lb-meta').innerText = `${sizeMB} MB`;
-    const dlBtn = document.getElementById('lb-download-btn');
-    dlBtn.href = url;
-    dlBtn.download = item.fileName || 'media';
-
-    const copyBtn = document.getElementById('lb-copy-btn');
-    const stage = document.getElementById('lb-stage');
-    stage.innerHTML = '';
-
-    const navHTML = currentLightboxList.length > 1 ? `
-        <button type="button" onclick="event.stopPropagation(); stepLightbox(-1)" class="absolute left-3 w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center backdrop-blur-sm z-10">
-            <i class="fa-solid fa-chevron-left"></i>
-        </button>
-        <button type="button" onclick="event.stopPropagation(); stepLightbox(1)" class="absolute right-3 w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center backdrop-blur-sm z-10">
-            <i class="fa-solid fa-chevron-right"></i>
-        </button>
-    ` : '';
-
-    if (item.mimeType && item.mimeType.startsWith('image/')) {
-        copyBtn.style.display = 'flex';
-        stage.innerHTML = `${navHTML}<img src="${url}" class="max-w-full max-h-full object-contain rounded-lg shadow-2xl">`;
-    } else if (item.mimeType && item.mimeType.startsWith('video/')) {
-        copyBtn.style.display = 'none';
-        stage.innerHTML = `${navHTML}<video src="${url}" controls autoplay class="max-w-full max-h-full rounded-lg shadow-2xl"></video>`;
-    }
-}
-
-function closeLightbox() {
-    document.getElementById('lightbox-modal').classList.add('hidden');
-    document.getElementById('lb-stage').innerHTML = '';
-    currentLightboxList = [];
-}
-
-async function copyLightboxImage() {
-    const item = currentLightboxList[currentLightboxIndex];
-    if (!item || !item.blob) return;
-    try {
-        const pngBlob = await convertBlobToPng(item.blob);
-        await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })]);
-        showToast("Image copied");
-    } catch (e) {
-        showToast("Clipboard blocked by browser");
-    }
-}
-
-/**
- * UI MESSAGE RENDERING (Uniform Square Previews, Grouped Albums, Compact PDFs without filenames)
- */
-function formatSize(bytes) {
-    if (bytes >= 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
-    return Math.max(1, Math.round(bytes / 1024)) + ' KB';
-}
-
-function openDocumentFile(msgId) {
-    if (selectedIds.size > 0) return;
-    const msg = messageMap.get(msgId);
-    if (!msg || !msg.blob) return;
-    const url = URL.createObjectURL(msg.blob);
-    // Open PDF/Doc directly in browser tab if supported, otherwise trigger download
-    if (msg.mimeType === 'application/pdf' || (msg.fileName && msg.fileName.toLowerCase().endsWith('.pdf'))) {
-        window.open(url, '_blank');
-    } else {
-        triggerBlobDownload(msg.blob, msg.fileName);
-    }
-}
-
 function renderMessage(msg, animateAndScroll) {
     const container = document.getElementById('messages-container');
+    if (!container) return;
+
     const isMe = msg.sender === 'me';
     const timeStr = new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
@@ -1389,14 +624,12 @@ function renderMessage(msg, animateAndScroll) {
     }
 
     const tickClass = msg.delivered ? 'fa-solid fa-check-double text-sky-500 text-[10px]' : 'fa-solid fa-check text-slate-400 text-[10px]';
-
     const reactionHTML = `
         <span id="react-${msg.id}" class="${msg.reaction ? '' : 'hidden'} absolute -bottom-2.5 ${isMe ? 'left-2' : 'right-2'} bg-white border border-slate-200 shadow-sm rounded-full px-1.5 py-0.5 text-xs leading-none z-10">
             ${msg.reaction || ''}
         </span>
     `;
 
-    // 1. TEXT MESSAGE
     if (msg.type === 'text') {
         bubble.innerHTML = `
             ${replyHTML}
@@ -1407,9 +640,7 @@ function renderMessage(msg, animateAndScroll) {
             </div>
             ${reactionHTML}
         `;
-    }
-    // 2. GROUPED MULTI-PHOTO ALBUM (WhatsApp Style Square Grid, No File Name)
-    else if (msg.type === 'album') {
+    } else if (msg.type === 'album') {
         const count = msg.items.length;
         const sizeStr = formatSize(msg.size);
         const showCount = Math.min(count, 4);
@@ -1452,9 +683,7 @@ function renderMessage(msg, animateAndScroll) {
             </div>
             ${reactionHTML}
         `;
-    }
-    // 3. SINGLE FILE (Uniform Square Image/Video WITHOUT Name/Button, OR Compact PDF/File badge WITHOUT long filename)
-    else if (msg.type === 'file') {
+    } else if (msg.type === 'file') {
         const url = URL.createObjectURL(msg.blob);
         const sizeStr = formatSize(msg.fileSize);
         const isImg = msg.mimeType && msg.mimeType.startsWith('image/');
@@ -1487,7 +716,6 @@ function renderMessage(msg, animateAndScroll) {
                 ${reactionHTML}
             `;
         } else {
-            // PDF / Document: Show only clean type label ("PDF" / ext), size, time & small download icon (NO long filename clutter)
             const isPdf = msg.mimeType === 'application/pdf' || (msg.fileName && msg.fileName.toLowerCase().endsWith('.pdf'));
             const typeLabel = isPdf ? 'PDF' : (msg.fileName.split('.').pop() || 'FILE').toUpperCase().slice(0, 5);
             const iconClass = isPdf ? 'fa-solid fa-file-pdf text-red-600' : 'fa-solid fa-file-lines text-emerald-700';
@@ -1537,38 +765,6 @@ function setStatus(text, color) {
     document.getElementById('status-text').innerText = text;
     const dot = document.getElementById('status-dot');
     dot.className = `status-ring relative inline-flex rounded-full h-2 w-2 ${color === 'green' ? 'bg-emerald-400' : 'bg-amber-400'}`;
-}
-
-function generateQR(text) {
-    const qrBox = document.getElementById('qrcode-container');
-    if (!qrBox) return;
-    qrBox.innerHTML = '';
-    if (typeof QRCode !== 'undefined') {
-        new QRCode(qrBox, {
-            text: text,
-            width: 210,
-            height: 210,
-            colorDark: "#000000",
-            colorLight: "#ffffff",
-            correctLevel: QRCode.CorrectLevel.M
-        });
-    } else {
-        const img = document.createElement('img');
-        img.src = `https://api.qrserver.com/v1/create-qr-code/?size=210x210&data=${encodeURIComponent(text)}`;
-        img.width = 210;
-        img.height = 210;
-        qrBox.appendChild(img);
-    }
-}
-
-function openQRModal() {
-    generateQR(myPeerId);
-    document.getElementById('dropdown-menu')?.classList.add('hidden');
-    document.getElementById('qr-dialog')?.classList.remove('hidden');
-}
-
-function closeQRModal() {
-    document.getElementById('qr-dialog')?.classList.add('hidden');
 }
 
 function toggleMenu() {
