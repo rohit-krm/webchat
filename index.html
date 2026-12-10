@@ -1,596 +1,255 @@
-/**
- * ZAP — P2P Chat & 1GB File Share Core (Mobile Grid Viewport Fix)
- */
-const MAX_FILE_SIZE = 1024 * 1024 * 1024; // 1 GB
-const MAX_CACHE_MEDIA_SIZE = 5 * 1024 * 1024; // 5 MB (Files > 5MB disappear on refresh)
-const MAX_DB_STORAGE = 20 * 1024 * 1024; // 20 MB Total Local History Limit
-const RETENTION_DAYS = 7; // 7 Days History
-const CHUNK_SIZE = 64 * 1024; // 64 KB chunks for stable 1GB P2P transfer
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, interactive-widget=resizes-content">
+    <meta name="theme-color" content="#065f46">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <title>Zap — Instant P2P</title>
+    
+    <!-- PWA Manifest & Embedded App Icon -->
+    <link rel="manifest" href="manifest.json">
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0%25' y1='0%25' x2='100%25' y2='100%25'%3E%3Cstop offset='0%25' stop-color='%23059669'/%3E%3Cstop offset='100%25' stop-color='%23064e3b'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='512' height='512' rx='120' fill='url(%23g)'/%3E%3Cpath d='M288 64L128 288h112l-16 160 160-224H272l16-160z' fill='%23ffffff'/%3E%3C/svg%3E">
+    <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='110' fill='%23059669'/%3E%3Cpath d='M288 64L128 288h112l-16 160 160-224H272l16-160z' fill='%23ffffff'/%3E%3C/svg%3E">
 
-let peer = null;
-let conn = null;
-let html5QrCode = null;
-let db = null;
-let reconnectLoop = null;
-let pendingAttempt = null;
-let deferredPrompt = null;
+    <!-- Libraries -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <script src="https://unpkg.com/html5-qrcode" type="text/javascript"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
 
-// 1. Winner Attitude Random Identity Generator
-const titles = ["Apex", "Alpha", "Titan", "Prime", "Royal", "Elite", "Vortex", "Blaze", "Victor", "Zenith"];
-const ranks = ["King", "Boss", "Legend", "Champion", "Maverick", "Ace", "Chief", "Phantom", "Striker", "Conqueror"];
-
-let myDeviceName = localStorage.getItem('zap_device_name');
-if (!myDeviceName) {
-    myDeviceName = `${titles[Math.floor(Math.random() * titles.length)]}-${ranks[Math.floor(Math.random() * ranks.length)]}`;
-    localStorage.setItem('zap_device_name', myDeviceName);
-}
-const deviceLabelEl = document.getElementById('my-device-label');
-if (deviceLabelEl) deviceLabelEl.innerText = myDeviceName;
-
-let myPeerId = localStorage.getItem('zap_my_peer_id');
-if (!myPeerId) {
-    myPeerId = 'zap-' + Math.random().toString(36).substring(2, 10) + Date.now().toString(36).slice(-4);
-    localStorage.setItem('zap_my_peer_id', myPeerId);
-}
-
-/**
- * 2. MOBILE VIEWPORT & KEYBOARD LOCK
- */
-function syncAppHeight() {
-    const shell = document.getElementById('app-shell');
-    if (!shell) return;
-    // Use visualViewport height when keyboard opens, otherwise innerHeight (excludes mobile browser bottom bar)
-    const vh = window.visualViewport ? window.visualViewport.height : window.innerHeight;
-    shell.style.height = `${vh}px`;
-    window.scrollTo(0, 0);
-
-    const container = document.getElementById('messages-container');
-    if (container) container.scrollTop = container.scrollHeight;
-}
-
-window.addEventListener('resize', syncAppHeight);
-window.addEventListener('orientationchange', () => setTimeout(syncAppHeight, 100));
-if (window.visualViewport) {
-    window.visualViewport.addEventListener('resize', syncAppHeight);
-}
-document.addEventListener('DOMContentLoaded', syncAppHeight);
-
-/**
- * 3. PWA INSTALLABILITY & SERVICE WORKER
- */
-if ('serviceWorker' in navigator) {
-    window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js').catch(() => {});
-    });
-}
-
-window.addEventListener('beforeinstallprompt', (e) => {
-    e.preventDefault();
-    deferredPrompt = e;
-    document.getElementById('install-btn')?.classList.remove('hidden');
-    document.getElementById('menu-install-btn')?.classList.remove('hidden');
-});
-
-async function installPWA() {
-    if (!deferredPrompt) {
-        alert("Browser menu (⋮) kholein aur 'Add to Home screen' ya 'Install app' par click karein.");
-        return;
-    }
-    deferredPrompt.prompt();
-    const { outcome } = await deferredPrompt.userChoice;
-    if (outcome === 'accepted') {
-        document.getElementById('install-btn')?.classList.add('hidden');
-        document.getElementById('menu-install-btn')?.classList.add('hidden');
-    }
-    deferredPrompt = null;
-}
-
-/**
- * 4. INDEXED-DB SETUP (20MB Cap + 7-Day Auto-Cleanup)
- */
-function initDB() {
-    return new Promise((resolve) => {
-        const request = indexedDB.open("ZapP2PDB", 1);
-        request.onupgradeneeded = (e) => {
-            const database = e.target.result;
-            if (!database.objectStoreNames.contains("messages")) {
-                database.createObjectStore("messages", { keyPath: "id" });
-            }
-        };
-        request.onsuccess = (e) => {
-            db = e.target.result;
-            cleanupOldMessages().then(resolve);
-        };
-        request.onerror = () => resolve();
-    });
-}
-
-async function cleanupOldMessages() {
-    if (!db) return;
-    const cutoff = Date.now() - (RETENTION_DAYS * 24 * 60 * 60 * 1000);
-    const tx = db.transaction("messages", "readwrite");
-    const store = tx.objectStore("messages");
-    const all = await new Promise(res => { store.getAll().onsuccess = e => res(e.target.result); });
-
-    let valid = [];
-    for (let msg of all) {
-        if (msg.timestamp < cutoff) {
-            store.delete(msg.id);
-        } else {
-            valid.push(msg);
+    <style>
+        * {
+            box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
         }
-    }
-
-    valid.sort((a, b) => a.timestamp - b.timestamp);
-    let totalBytes = valid.reduce((acc, m) => acc + (m.size || 200), 0);
-    while (totalBytes > MAX_DB_STORAGE && valid.length > 0) {
-        const oldest = valid.shift();
-        store.delete(oldest.id);
-        totalBytes -= (oldest.size || 200);
-    }
-    updateStorageUI(totalBytes);
-}
-
-async function saveMessageToDB(msgObj) {
-    if (msgObj.type === 'file' && msgObj.fileSize > MAX_CACHE_MEDIA_SIZE) return;
-    if (!db) return;
-    const tx = db.transaction("messages", "readwrite");
-    tx.objectStore("messages").put(msgObj);
-    tx.oncomplete = () => cleanupOldMessages();
-}
-
-async function loadMessagesFromDB() {
-    if (!db) return;
-    const tx = db.transaction("messages", "readonly");
-    const all = await new Promise(res => { tx.objectStore("messages").getAll().onsuccess = e => res(e.target.result); });
-    all.sort((a, b) => a.timestamp - b.timestamp);
-    const container = document.getElementById('messages-container');
-    container.innerHTML = '';
-    all.forEach(msg => renderMessage(msg, false));
-    container.scrollTop = container.scrollHeight;
-}
-
-function updateStorageUI(bytes) {
-    const mb = (bytes / (1024 * 1024)).toFixed(2);
-    const usageEl = document.getElementById('storage-usage');
-    if (usageEl) usageEl.innerText = `${mb} MB / 20 MB`;
-}
-
-/**
- * 5. INITIALIZATION & AUTO-RECONNECT ON RETURN / REFRESH
- */
-window.onload = async () => {
-    syncAppHeight();
-    await initDB();
-    const isPaired = localStorage.getItem('zap_paired');
-    const savedPeerName = localStorage.getItem('zap_peer_name');
-
-    if (isPaired === 'true') {
-        showChatScreen();
-        if (savedPeerName) document.getElementById('peer-name-display').innerText = savedPeerName;
-        await loadMessagesFromDB();
-        bootPeerNetwork(false);
-    }
-};
-
-window.addEventListener('beforeunload', () => {
-    if (conn) conn.close();
-    if (peer) peer.destroy();
-});
-
-function startCreateRoom() {
-    localStorage.setItem('zap_paired', 'true');
-    showChatScreen();
-    bootPeerNetwork(true);
-}
-
-function startScanQR() {
-    document.getElementById('scanner-modal').classList.remove('hidden');
-    html5QrCode = new Html5Qrcode("qr-reader");
-    html5QrCode.start(
-        { facingMode: "environment" },
-        { fps: 10, qrbox: { width: 240, height: 240 } },
-        (decodedText) => {
-            stopScanQR();
-            localStorage.setItem('zap_paired', 'true');
-            localStorage.setItem('zap_partner_id', decodedText.trim());
-            showChatScreen();
-            bootPeerNetwork(false);
-        },
-        () => {}
-    ).catch(() => {
-        alert("Camera permission denied or unavailable.");
-        stopScanQR();
-    });
-}
-
-function stopScanQR() {
-    document.getElementById('scanner-modal').classList.add('hidden');
-    if (html5QrCode) html5QrCode.stop().catch(() => {});
-}
-
-/**
- * 6. PEER NETWORK & BIDIRECTIONAL AUTO-DIALER
- */
-function bootPeerNetwork(showQRIfUnpaired) {
-    if (peer && !peer.destroyed) peer.destroy();
-
-    const partnerId = localStorage.getItem('zap_partner_id');
-    setStatus(partnerId ? 'Connecting to partner...' : 'Waiting for scan...', 'yellow');
-
-    peer = new Peer(myPeerId, {
-        debug: 1,
-        config: {
-            iceServers: [
-                { urls: 'stun:stun.l.google.com:19302' },
-                { urls: 'stun:stun1.l.google.com:19302' }
-            ]
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            overscroll-behavior: none;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background-color: #0f172a;
         }
-    });
-
-    peer.on('open', (id) => {
-        generateQR(id);
-        const currentPartner = localStorage.getItem('zap_partner_id');
-        if (showQRIfUnpaired && !currentPartner) {
-            openQRModal();
+        /* Fixed full-screen container locked to visible viewport */
+        #app-shell {
+            position: fixed;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
         }
-        startBidirectionalDialer();
-    });
-
-    peer.on('connection', (incomingConn) => {
-        const savedPartner = localStorage.getItem('zap_partner_id');
-        if (savedPartner && incomingConn.peer !== savedPartner) {
-            incomingConn.close();
-            return;
+        /* 3-Row Grid: Header (auto) | Scrollable Chat (1fr) | Bottom Input (auto) */
+        #chat-screen {
+            display: none;
+            grid-template-rows: auto 1fr auto;
+            width: 100%;
+            height: 100%;
+            max-width: 672px;
+            margin: 0 auto;
+            background: #ffffff;
+            overflow: hidden;
         }
-        if (conn && conn.open) conn.close();
-        conn = incomingConn;
-        setupConnectionHandlers();
-    });
-
-    peer.on('disconnected', () => {
-        if (peer && !peer.destroyed) {
-            setStatus('Reconnecting network...', 'yellow');
-            peer.reconnect();
+        .chat-bg {
+            background-color: #efeae2;
+            background-image: radial-gradient(#cbc5bc 1px, transparent 1px);
+            background-size: 18px 18px;
         }
-    });
-
-    peer.on('error', (err) => {
-        if (err.type === 'unavailable-id') {
-            setStatus('Syncing session...', 'yellow');
-            setTimeout(() => bootPeerNetwork(showQRIfUnpaired), 2000);
-        } else if (err.type === 'peer-unavailable') {
-            if (!conn || !conn.open) {
-                setStatus('Partner offline • Auto-reconnecting', 'yellow');
-            }
+        @keyframes pulse-ring {
+            0% { transform: scale(0.8); opacity: 0.8; }
+            100% { transform: scale(2.2); opacity: 0; }
         }
-    });
-}
-
-function startBidirectionalDialer() {
-    if (reconnectLoop) clearInterval(reconnectLoop);
-
-    const tryDial = () => {
-        const partnerId = localStorage.getItem('zap_partner_id');
-        if (!partnerId || !peer || peer.destroyed || !peer.open) return;
-        if (conn && conn.open) return;
-
-        if (pendingAttempt && !pendingAttempt.open) {
-            try { pendingAttempt.close(); } catch (e) {}
+        .status-ring::before {
+            content: '';
+            position: absolute;
+            inset: 0;
+            border-radius: 9999px;
+            background-color: inherit;
+            animation: pulse-ring 1.8s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
         }
-
-        const attempt = peer.connect(partnerId, { reliable: true });
-        pendingAttempt = attempt;
-
-        attempt.on('open', () => {
-            if (conn && conn.open && conn !== attempt) {
-                attempt.close();
-                return;
-            }
-            conn = attempt;
-            pendingAttempt = null;
-            setupConnectionHandlers();
-        });
-    };
-
-    tryDial();
-    reconnectLoop = setInterval(tryDial, 2500);
-}
-
-/**
- * 7. P2P DATA CHANNEL HANDLERS
- */
-let incomingFile = null;
-let incomingChunks = [];
-let receivedBytes = 0;
-
-function setupConnectionHandlers() {
-    const activate = () => {
-        setStatus('Connected • Live P2P', 'green');
-        closeQRModal();
-        localStorage.setItem('zap_partner_id', conn.peer);
-        conn.send({ type: 'handshake', deviceName: myDeviceName, peerId: myPeerId });
-    };
-
-    if (conn.open) activate();
-    else conn.on('open', activate);
-
-    conn.on('data', async (data) => {
-        if (data.type === 'handshake') {
-            localStorage.setItem('zap_peer_name', data.deviceName);
-            if (data.peerId) localStorage.setItem('zap_partner_id', data.peerId);
-            document.getElementById('peer-name-display').innerText = data.deviceName;
-            return;
+        @keyframes msgPop {
+            from { opacity: 0; transform: translateY(8px) scale(0.97); }
+            to { opacity: 1; transform: translateY(0) scale(1); }
         }
+        .msg-animate { animation: msgPop 0.2s ease-out forwards; }
+        ::-webkit-scrollbar { width: 4px; }
+        ::-webkit-scrollbar-thumb { background: rgba(0,0,0,0.2); border-radius: 10px; }
+    </style>
+</head>
+<body class="select-none">
 
-        if (data.type === 'text') {
-            const msgObj = {
-                id: data.id,
-                sender: 'peer',
-                type: 'text',
-                text: data.text,
-                timestamp: data.timestamp,
-                size: data.text.length * 2
-            };
-            renderMessage(msgObj, true);
-            await saveMessageToDB(msgObj);
-            return;
-        }
-
-        if (data.type === 'file-start') {
-            incomingFile = data;
-            incomingChunks = [];
-            receivedBytes = 0;
-            showTransferProgress(data.name, 0);
-            return;
-        }
-
-        if (data.type === 'file-chunk') {
-            incomingChunks.push(data.chunk);
-            receivedBytes += data.chunk.byteLength;
-            const pct = Math.min(100, Math.round((receivedBytes / incomingFile.fileSize) * 100));
-            showTransferProgress(incomingFile.name, pct);
-            return;
-        }
-
-        if (data.type === 'file-end') {
-            hideTransferProgress();
-            const blob = new Blob(incomingChunks, { type: incomingFile.mimeType });
-            const msgObj = {
-                id: incomingFile.id,
-                sender: 'peer',
-                type: 'file',
-                fileName: incomingFile.name,
-                fileSize: incomingFile.fileSize,
-                mimeType: incomingFile.mimeType,
-                blob: blob,
-                timestamp: incomingFile.timestamp,
-                size: incomingFile.fileSize
-            };
-            renderMessage(msgObj, true);
-            await saveMessageToDB(msgObj);
-            incomingFile = null;
-            incomingChunks = [];
-        }
-    });
-
-    conn.on('close', () => {
-        conn = null;
-        setStatus('Partner offline • Auto-reconnecting', 'yellow');
-    });
-}
-
-/**
- * 8. SENDING TEXT & 1GB CHUNKED FILES
- */
-async function sendText() {
-    const input = document.getElementById('msg-input');
-    const text = input.value.trim();
-    if (!text) return;
-
-    const msgObj = {
-        id: Date.now() + '-' + Math.random().toString(36).substr(2, 5),
-        sender: 'me',
-        type: 'text',
-        text: text,
-        timestamp: Date.now(),
-        size: text.length * 2
-    };
-
-    input.value = '';
-    input.focus();
-    renderMessage(msgObj, true);
-    await saveMessageToDB(msgObj);
-
-    if (conn && conn.open) {
-        conn.send({ type: 'text', id: msgObj.id, text: text, timestamp: msgObj.timestamp });
-    }
-}
-
-async function handleFileSelect(event) {
-    const file = event.target.files[0];
-    event.target.value = '';
-    if (!file) return;
-
-    if (file.size > MAX_FILE_SIZE) {
-        alert("File 1 GB se badi hai. Maximum 1 GB allowed hai.");
-        return;
-    }
-
-    if (!conn || !conn.open) {
-        alert("Partner abhi offline hai. Connect hone ke baad file bhejein.");
-        return;
-    }
-
-    const msgId = Date.now() + '-' + Math.random().toString(36).substr(2, 5);
-    const timestamp = Date.now();
-
-    const msgObj = {
-        id: msgId,
-        sender: 'me',
-        type: 'file',
-        fileName: file.name,
-        fileSize: file.size,
-        mimeType: file.type,
-        blob: file,
-        timestamp: timestamp,
-        size: file.size
-    };
-    renderMessage(msgObj, true);
-    await saveMessageToDB(msgObj);
-
-    conn.send({
-        type: 'file-start',
-        id: msgId,
-        name: file.name,
-        fileSize: file.size,
-        mimeType: file.type,
-        timestamp: timestamp
-    });
-
-    let offset = 0;
-    showTransferProgress(file.name, 0);
-
-    while (offset < file.size) {
-        if (conn.dataChannel.bufferedAmount > 1024 * 1024) {
-            await new Promise(r => setTimeout(r, 50));
-            continue;
-        }
-        const slice = file.slice(offset, offset + CHUNK_SIZE);
-        const buffer = await slice.arrayBuffer();
-        conn.send({ type: 'file-chunk', chunk: buffer });
-        offset += buffer.byteLength;
-
-        const pct = Math.min(100, Math.round((offset / file.size) * 100));
-        showTransferProgress(file.name, pct);
-    }
-
-    conn.send({ type: 'file-end', id: msgId });
-    hideTransferProgress();
-}
-
-/**
- * 9. UI RENDERING & HELPERS
- */
-function renderMessage(msg, animateAndScroll) {
-    const container = document.getElementById('messages-container');
-    const isMe = msg.sender === 'me';
-    const timeStr = new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-
-    const wrapper = document.createElement('div');
-    wrapper.className = `flex ${isMe ? 'justify-end' : 'justify-start'} ${animateAndScroll ? 'msg-animate' : ''}`;
-
-    const bubble = document.createElement('div');
-    bubble.className = `max-w-[82%] rounded-2xl px-3.5 py-2 shadow-sm text-[14.5px] relative ${
-        isMe ? 'bg-[#d9fdd3] text-slate-800 rounded-tr-sm' : 'bg-white text-slate-800 rounded-tl-sm'
-    }`;
-
-    if (msg.type === 'text') {
-        bubble.innerHTML = `
-            <p class="whitespace-pre-wrap break-words leading-snug">${escapeHTML(msg.text)}</p>
-            <div class="text-[10px] text-slate-500 text-right mt-1 flex items-center justify-end gap-1">
-                <span>${timeStr}</span>
-                ${isMe ? '<i class="fa-solid fa-check-double text-emerald-600 text-[9px]"></i>' : ''}
+    <div id="app-shell">
+        <!-- 1. HOME SCREEN -->
+        <div id="home-screen" class="w-full h-full flex flex-col items-center justify-between p-6 bg-gradient-to-b from-slate-900 via-emerald-950 to-slate-950 text-white overflow-y-auto">
+            
+            <div class="w-full max-w-sm flex justify-between items-center pt-1">
+                <span class="text-xs uppercase tracking-widest text-emerald-400 font-semibold">Direct P2P</span>
+                <button id="install-btn" onclick="installPWA()" class="hidden bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 px-3 py-1.5 rounded-full text-xs font-medium flex items-center gap-1.5 hover:bg-emerald-500/30 transition">
+                    <i class="fa-solid fa-download"></i> Install App
+                </button>
             </div>
-        `;
-    } else if (msg.type === 'file') {
-        const url = URL.createObjectURL(msg.blob);
-        const sizeMB = (msg.fileSize / (1024 * 1024)).toFixed(2);
-        const isEphemeral = msg.fileSize > MAX_CACHE_MEDIA_SIZE;
-        let previewHTML = '';
 
-        if (msg.mimeType && msg.mimeType.startsWith('image/')) {
-            previewHTML = `<img src="${url}" class="rounded-xl max-h-60 w-auto object-cover mb-1.5 border border-black/5">`;
-        } else if (msg.mimeType && msg.mimeType.startsWith('video/')) {
-            previewHTML = `<video src="${url}" controls class="rounded-xl max-h-60 w-full mb-1.5"></video>`;
-        }
-
-        bubble.innerHTML = `
-            ${previewHTML}
-            <div class="flex items-center justify-between gap-3 bg-black/5 p-2 rounded-xl">
-                <div class="overflow-hidden">
-                    <div class="font-semibold truncate text-xs">${escapeHTML(msg.fileName)}</div>
-                    <div class="text-[10px] text-slate-500">${sizeMB} MB ${isEphemeral ? '• Temp (Not saved)' : ''}</div>
+            <div class="w-full max-w-sm text-center space-y-5 my-auto">
+                <div class="relative w-20 h-20 mx-auto">
+                    <div class="absolute inset-0 bg-emerald-500 rounded-3xl blur-xl opacity-40 animate-pulse"></div>
+                    <div class="relative w-20 h-20 bg-gradient-to-br from-emerald-400 to-emerald-700 text-white rounded-3xl flex items-center justify-center text-4xl shadow-2xl border border-emerald-300/30">
+                        <i class="fa-solid fa-bolt"></i>
+                    </div>
                 </div>
-                <a href="${url}" download="${escapeHTML(msg.fileName)}" class="w-8 h-8 bg-emerald-600 text-white rounded-full flex items-center justify-center shrink-0 hover:bg-emerald-700 shadow">
-                    <i class="fa-solid fa-download text-xs"></i>
-                </a>
+
+                <div>
+                    <h1 class="text-3xl font-extrabold tracking-tight text-white">Zap</h1>
+                    <p class="text-sm text-slate-300 mt-1">Zero-server private chat & 1GB instant share</p>
+                </div>
+
+                <div class="inline-flex items-center gap-2 bg-white/10 backdrop-blur-md border border-white/15 px-4 py-2 rounded-full text-xs">
+                    <span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
+                    <span class="text-slate-300">Identity:</span>
+                    <span id="my-device-label" class="font-bold text-amber-300 tracking-wide"></span>
+                </div>
+
+                <div class="space-y-3 pt-2">
+                    <button onclick="startCreateRoom()" class="w-full py-4 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 active:scale-[0.98] transition-all text-white font-bold rounded-2xl shadow-lg shadow-emerald-900/50 flex items-center justify-center gap-3 text-base">
+                        <i class="fa-solid fa-plus-circle text-lg"></i> Create Room
+                    </button>
+                    <button onclick="startScanQR()" class="w-full py-4 bg-white/10 hover:bg-white/15 active:scale-[0.98] backdrop-blur-md border border-white/15 transition-all text-white font-semibold rounded-2xl flex items-center justify-center gap-3 text-base">
+                        <i class="fa-solid fa-qrcode text-lg text-emerald-400"></i> Scan QR
+                    </button>
+                </div>
             </div>
-            <div class="text-[10px] text-slate-500 text-right mt-1">${timeStr}</div>
-        `;
-    }
 
-    wrapper.appendChild(bubble);
-    container.appendChild(wrapper);
-    if (animateAndScroll) container.scrollTop = container.scrollHeight;
-}
+            <p class="text-[11px] text-slate-500 pb-1">End-to-End Encrypted • Auto-Reconnect</p>
+        </div>
 
-function showChatScreen() {
-    document.getElementById('home-screen').style.display = 'none';
-    document.getElementById('chat-screen').style.display = 'grid';
-    syncAppHeight();
-}
+        <!-- 2. CHAT SCREEN (Strict 3-Row CSS Grid) -->
+        <div id="chat-screen" class="shadow-2xl">
+            
+            <!-- ROW 1: Sticky Top Header -->
+            <header class="bg-gradient-to-r from-emerald-900 via-emerald-800 to-teal-900 text-white px-4 py-2.5 flex items-center justify-between shadow-md z-20">
+                <div class="flex items-center gap-3 min-w-0">
+                    <div class="relative w-9 h-9 rounded-full bg-gradient-to-tr from-amber-400 to-emerald-500 p-[2px] shrink-0">
+                        <div class="w-full h-full rounded-full bg-slate-900 flex items-center justify-center text-amber-300 font-bold text-xs">
+                            <i class="fa-solid fa-crown"></i>
+                        </div>
+                    </div>
+                    <div class="min-w-0">
+                        <h2 id="peer-name-display" class="font-bold text-sm leading-tight truncate text-white">Waiting for partner...</h2>
+                        <div class="flex items-center gap-1.5 text-[11px] text-emerald-100/90 mt-0.5">
+                            <span class="relative flex h-2 w-2 shrink-0">
+                                <span id="status-dot" class="status-ring relative inline-flex rounded-full h-2 w-2 bg-amber-400"></span>
+                            </span>
+                            <span id="status-text" class="truncate font-medium">Initializing...</span>
+                        </div>
+                    </div>
+                </div>
 
-function setStatus(text, color) {
-    document.getElementById('status-text').innerText = text;
-    const dot = document.getElementById('status-dot');
-    if (color === 'green') {
-        dot.className = 'status-ring relative inline-flex rounded-full h-2 w-2 bg-emerald-400';
-    } else {
-        dot.className = 'status-ring relative inline-flex rounded-full h-2 w-2 bg-amber-400';
-    }
-}
+                <div class="flex items-center gap-1 shrink-0">
+                    <button onclick="openQRModal()" title="Show QR" class="p-2 hover:bg-white/10 rounded-full transition text-emerald-200">
+                        <i class="fa-solid fa-qrcode text-base"></i>
+                    </button>
+                    <div class="relative">
+                        <button onclick="toggleMenu()" class="p-2 hover:bg-white/10 rounded-full transition">
+                            <i class="fa-solid fa-ellipsis-vertical text-base px-1"></i>
+                        </button>
+                        <div id="dropdown-menu" class="hidden absolute right-0 mt-2 w-52 bg-white rounded-2xl shadow-2xl border border-slate-100 py-1.5 text-slate-700 z-30">
+                            <div class="px-4 py-2 text-[11px] text-slate-400 border-b border-slate-100 flex justify-between">
+                                <span>Local Cache</span>
+                                <span id="storage-usage" class="font-semibold text-slate-600">0 MB / 20 MB</span>
+                            </div>
+                            <button id="menu-install-btn" onclick="installPWA()" class="hidden w-full text-left px-4 py-2.5 text-sm text-emerald-700 hover:bg-emerald-50 font-medium flex items-center gap-2.5">
+                                <i class="fa-solid fa-mobile-screen-button"></i> Install Zap App
+                            </button>
+                            <button onclick="openQRModal()" class="w-full text-left px-4 py-2.5 text-sm hover:bg-slate-50 flex items-center gap-2.5">
+                                <i class="fa-solid fa-qrcode text-emerald-600"></i> Show Pairing QR
+                            </button>
+                            <button onclick="unpairDevice()" class="w-full text-left px-4 py-2.5 text-sm text-red-600 hover:bg-red-50 font-medium flex items-center gap-2.5 border-t border-slate-100">
+                                <i class="fa-solid fa-link-slash"></i> Unpair Device
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </header>
 
-function generateQR(text) {
-    const qrBox = document.getElementById('qrcode-container');
-    qrBox.innerHTML = '';
-    new QRCode(qrBox, { text: text, width: 185, height: 185, colorDark: "#064e3b", colorLight: "#ffffff" });
-    document.getElementById('room-id-text').innerText = text;
-}
+            <!-- ROW 2: Scrollable Messages Area -->
+            <main id="messages-container" class="overflow-y-auto overscroll-contain p-3.5 space-y-2.5 chat-bg select-text min-h-0"></main>
 
-function openQRModal() {
-    document.getElementById('dropdown-menu').classList.add('hidden');
-    document.getElementById('qr-dialog').classList.remove('hidden');
-}
+            <!-- ROW 3: Bottom Dock (Progress Bar + Input Bar Always Locked at Bottom) -->
+            <div class="bg-[#f0f2f5] border-t border-slate-300 z-20">
+                <!-- File Transfer Progress Bar -->
+                <div id="transfer-bar" class="hidden bg-emerald-950 text-white px-4 py-1.5 border-b border-emerald-800">
+                    <div class="flex justify-between text-xs font-medium mb-1">
+                        <span id="transfer-filename" class="truncate max-w-[210px] text-emerald-200">Transferring...</span>
+                        <span id="transfer-percent" class="font-bold text-amber-300">0%</span>
+                    </div>
+                    <div class="w-full bg-emerald-900 rounded-full h-1.5 overflow-hidden">
+                        <div id="transfer-progress" class="bg-gradient-to-r from-emerald-400 to-amber-300 h-1.5 rounded-full transition-all duration-150" style="width: 0%"></div>
+                    </div>
+                </div>
 
-function closeQRModal() {
-    document.getElementById('qr-dialog').classList.add('hidden');
-}
+                <!-- Input Controls -->
+                <footer class="px-2 py-2 flex items-center gap-1.5">
+                    <input type="file" id="camera-input" accept="image/*" capture="environment" class="hidden" onchange="handleFileSelect(event)">
+                    <input type="file" id="file-input" class="hidden" onchange="handleFileSelect(event)">
 
-function toggleMenu() {
-    document.getElementById('dropdown-menu').classList.toggle('hidden');
-}
+                    <!-- File Attach (Max 1GB) -->
+                    <button type="button" onclick="document.getElementById('file-input').click()" title="Send File (Max 1GB)" class="w-10 h-10 text-slate-600 hover:bg-slate-200 active:scale-90 rounded-full flex items-center justify-center shrink-0 transition">
+                        <i class="fa-solid fa-paperclip text-lg"></i>
+                    </button>
 
-document.addEventListener('click', (e) => {
-    const menu = document.getElementById('dropdown-menu');
-    if (menu && !menu.classList.contains('hidden') && !e.target.closest('.relative')) {
-        menu.classList.add('hidden');
-    }
-});
+                    <!-- Camera -->
+                    <button type="button" onclick="document.getElementById('camera-input').click()" title="Camera" class="w-10 h-10 text-slate-600 hover:bg-slate-200 active:scale-90 rounded-full flex items-center justify-center shrink-0 transition">
+                        <i class="fa-solid fa-camera text-lg"></i>
+                    </button>
 
-function showTransferProgress(name, pct) {
-    document.getElementById('transfer-bar').classList.remove('hidden');
-    document.getElementById('transfer-filename').innerText = name;
-    document.getElementById('transfer-percent').innerText = pct + '%';
-    document.getElementById('transfer-progress').style.width = pct + '%';
-}
+                    <!-- Message Input -->
+                    <input type="text" id="msg-input" placeholder="Message..." autocomplete="off"
+                        onkeypress="if(event.key==='Enter') sendText()"
+                        class="flex-1 min-w-0 bg-white rounded-full px-4 py-2 text-[15px] text-slate-800 border border-slate-200 focus:outline-none focus:border-emerald-500 shadow-sm">
 
-function hideTransferProgress() {
-    setTimeout(() => document.getElementById('transfer-bar').classList.add('hidden'), 800);
-}
+                    <!-- Send Button -->
+                    <button type="button" onclick="sendText()" class="w-10 h-10 bg-emerald-600 hover:bg-emerald-700 text-white rounded-full flex items-center justify-center shrink-0 shadow-md transition active:scale-90">
+                        <i class="fa-solid fa-paper-plane text-sm"></i>
+                    </button>
+                </footer>
+            </div>
+        </div>
+    </div>
 
-function unpairDevice() {
-    if (!confirm("Unpair karne se chat history aur connection reset ho jayega. Continue?")) return;
-    if (reconnectLoop) clearInterval(reconnectLoop);
-    localStorage.removeItem('zap_paired');
-    localStorage.removeItem('zap_partner_id');
-    localStorage.removeItem('zap_peer_name');
-    if (conn) conn.close();
-    if (peer) peer.destroy();
-    indexedDB.deleteDatabase("ZapP2PDB");
-    location.reload();
-}
+    <!-- QR SCANNER OVERLAY -->
+    <div id="scanner-modal" class="hidden fixed inset-0 bg-black z-50 flex flex-col">
+        <div class="p-4 flex justify-between items-center text-white bg-slate-900/90 border-b border-white/10">
+            <span class="font-semibold text-sm flex items-center gap-2">
+                <i class="fa-solid fa-camera text-emerald-400"></i> Scan Partner's QR
+            </span>
+            <button onclick="stopScanQR()" class="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center">
+                <i class="fa-solid fa-xmark"></i>
+            </button>
+        </div>
+        <div class="flex-1 flex items-center justify-center bg-black p-4">
+            <div id="qr-reader" class="w-full max-w-sm rounded-2xl overflow-hidden"></div>
+        </div>
+    </div>
 
-function escapeHTML(str) {
-    return str.replace(/[&<>'"]/g, tag => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[tag]));
-}
+    <!-- QR CODE DIALOG -->
+    <div id="qr-dialog" class="hidden fixed inset-0 bg-slate-950/75 backdrop-blur-sm z-40 flex items-center justify-center p-4">
+        <div class="bg-white rounded-3xl p-6 max-w-xs w-full text-center shadow-2xl space-y-4">
+            <div class="inline-flex items-center gap-1.5 bg-emerald-50 text-emerald-700 px-3 py-1 rounded-full text-xs font-semibold">
+                <i class="fa-solid fa-bolt"></i> Zap Instant Pair
+            </div>
+            <h3 class="font-bold text-slate-800 text-lg">Scan to Connect</h3>
+            <p class="text-xs text-slate-500">Dusre phone par <b>Zap</b> open karein aur <b>Scan QR</b> par click karke scan karein.</p>
+            <div id="qrcode-container" class="flex justify-center p-3 bg-white border-2 border-emerald-100 rounded-2xl shadow-inner"></div>
+            <p class="text-[11px] font-mono bg-slate-100 py-1.5 px-2 rounded-lg text-slate-600 select-all" id="room-id-text"></p>
+            <button onclick="closeQRModal()" class="w-full py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-semibold rounded-xl text-sm transition">
+                Close
+            </button>
+        </div>
+    </div>
+
+    <script src="app.js"></script>
+</body>
+</html>
