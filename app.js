@@ -1,7 +1,8 @@
 /**
- * app.js — Instant 0ms QR Generator, QR Scanner, Chat UI & Multi-Select Controller
+ * app.js — Single Clean QR, Clipboard Image Paste Tray, Chat UI & Multi-Select Controller
  */
 const selectedIds = new Set();
+const pendingAttachments = []; // Holds pasted or selected files/images before sending with text
 let activeReply = null;
 let contextTargetId = null;
 let typingTimeout = null;
@@ -87,7 +88,7 @@ async function installPWA() {
 }
 
 /**
- * 0ms GUARANTEED QR GENERATOR & MODAL CONTROLLER
+ * SINGLE CLEAN QR GENERATOR (Fixes double QR overlap)
  */
 function generateQR(text) {
     const qrBox = document.getElementById('qrcode-container');
@@ -97,30 +98,33 @@ function generateQR(text) {
 
     if (typeof window.QRCode !== 'undefined') {
         try {
-            new window.QRCode(qrBox, {
+            const tempDiv = document.createElement('div');
+            new window.QRCode(tempDiv, {
                 text: payload,
-                width: 210,
-                height: 210,
+                width: 200,
+                height: 200,
                 colorDark: "#000000",
                 colorLight: "#ffffff",
                 correctLevel: window.QRCode.CorrectLevel.M
             });
-            const canvas = qrBox.querySelector('canvas');
-            const img = qrBox.querySelector('img');
-            if (canvas) canvas.style.display = 'block';
-            if (img && img.src) {
-                img.style.display = 'block';
-                if (canvas) canvas.style.display = 'none';
+            const canvas = tempDiv.querySelector('canvas');
+            if (canvas) {
+                const cleanImg = document.createElement('img');
+                cleanImg.src = canvas.toDataURL('image/png');
+                cleanImg.width = 200;
+                cleanImg.height = 200;
+                cleanImg.alt = "QR";
+                qrBox.appendChild(cleanImg);
+                return;
             }
-            return;
         } catch (e) {}
     }
 
     const fallbackImg = document.createElement('img');
     fallbackImg.alt = "QR";
-    fallbackImg.width = 210;
-    fallbackImg.height = 210;
-    fallbackImg.src = `https://api.qrserver.com/v1/create-qr-code/?size=210x210&margin=4&data=${encodeURIComponent(payload)}`;
+    fallbackImg.width = 200;
+    fallbackImg.height = 200;
+    fallbackImg.src = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&margin=4&data=${encodeURIComponent(payload)}`;
     qrBox.appendChild(fallbackImg);
 }
 
@@ -220,6 +224,121 @@ async function stopScanQR() {
 }
 
 /**
+ * CLIPBOARD PASTE HANDLER (Ctrl+V / Paste attaches images directly into Attachment Tray)
+ */
+document.addEventListener('paste', (e) => {
+    const chatScreen = document.getElementById('chat-screen');
+    if (!chatScreen || chatScreen.style.display === 'none') return;
+
+    const cd = e.clipboardData || window.clipboardData;
+    if (!cd) return;
+
+    const pastedFiles = [];
+
+    if (cd.files && cd.files.length > 0) {
+        for (const f of cd.files) {
+            pastedFiles.push(f);
+        }
+    } else if (cd.items && cd.items.length > 0) {
+        for (let i = 0; i < cd.items.length; i++) {
+            const item = cd.items[i];
+            if (item.kind === 'file') {
+                const blob = item.getAsFile();
+                if (blob) {
+                    const ext = (blob.type.split('/')[1] || 'png').replace('jpeg', 'jpg');
+                    const namedFile = new File([blob], `pasted_${Date.now()}_${i}.${ext}`, { type: blob.type });
+                    pastedFiles.push(namedFile);
+                }
+            }
+        }
+    }
+
+    if (pastedFiles.length > 0) {
+        e.preventDefault();
+        addFilesToAttachmentTray(pastedFiles);
+        document.getElementById('msg-input')?.focus();
+    }
+});
+
+/**
+ * WHATSAPP-STYLE PENDING ATTACHMENT TRAY (Preview, Add "+", Remove "x", Send with Caption)
+ */
+function addFilesToAttachmentTray(files) {
+    let added = 0;
+    files.forEach(file => {
+        if (file.size > MAX_FILE_SIZE) {
+            showToast(`${file.name} exceeds 1 GB`);
+            return;
+        }
+        pendingAttachments.push(file);
+        added++;
+    });
+
+    if (added > 0) {
+        renderAttachmentTray();
+        showToast(`${added} attached — add text & send`);
+    }
+}
+
+function removePendingAttachment(index) {
+    pendingAttachments.splice(index, 1);
+    renderAttachmentTray();
+}
+
+function clearPendingAttachments() {
+    pendingAttachments.length = 0;
+    renderAttachmentTray();
+}
+
+function renderAttachmentTray() {
+    const tray = document.getElementById('attachment-tray');
+    const strip = document.getElementById('attachment-preview-strip');
+    const label = document.getElementById('attachment-count-label');
+    if (!tray || !strip) return;
+
+    if (pendingAttachments.length === 0) {
+        tray.classList.add('hidden');
+        strip.innerHTML = '';
+        return;
+    }
+
+    tray.classList.remove('hidden');
+    label.innerText = `${pendingAttachments.length} attached`;
+    strip.innerHTML = '';
+
+    pendingAttachments.forEach((file, idx) => {
+        const card = document.createElement('div');
+        card.className = 'relative w-14 h-14 rounded-xl overflow-hidden bg-slate-800 border border-white/15 shrink-0 flex items-center justify-center';
+
+        if (file.type && file.type.startsWith('image/')) {
+            const url = URL.createObjectURL(file);
+            card.innerHTML = `<img src="${url}" class="w-full h-full object-cover" style="object-position: center 15%;">`;
+        } else {
+            const ext = (file.name.split('.').pop() || 'FILE').toUpperCase().slice(0, 4);
+            card.innerHTML = `<span class="text-[10px] font-bold text-emerald-300">${escapeHTML(ext)}</span>`;
+        }
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/80 text-white text-[9px] flex items-center justify-center hover:bg-red-600';
+        delBtn.innerHTML = '<i class="fa-solid fa-xmark"></i>';
+        delBtn.onclick = () => removePendingAttachment(idx);
+
+        card.appendChild(delBtn);
+        strip.appendChild(card);
+    });
+
+    // "+" Add more button right inside the tray
+    const addMore = document.createElement('button');
+    addMore.type = 'button';
+    addMore.title = 'Add more';
+    addMore.className = 'w-14 h-14 rounded-xl border border-dashed border-white/30 hover:border-emerald-400 text-slate-300 hover:text-emerald-300 shrink-0 flex items-center justify-center transition';
+    addMore.innerHTML = '<i class="fa-solid fa-plus text-base"></i>';
+    addMore.onclick = () => document.getElementById('file-input').click();
+    strip.appendChild(addMore);
+}
+
+/**
  * INIT ON PAGE LOAD
  */
 window.addEventListener('DOMContentLoaded', async () => {
@@ -242,7 +361,7 @@ window.addEventListener('beforeunload', () => {
 });
 
 /**
- * TEXT INPUT & SENDING
+ * TEXT INPUT & UNIFIED SEND (Sends Attachments + Caption together, or Text alone)
  */
 function autoResizeTextarea(el) {
     el.style.height = 'auto';
@@ -269,6 +388,27 @@ async function sendText() {
 
     const input = document.getElementById('msg-input');
     const text = input.value.trim();
+
+    // Case 1: Pending images/files are attached -> send them with text as caption
+    if (pendingAttachments.length > 0) {
+        if (!conn || !conn.open) {
+            showToast("Partner offline");
+            return;
+        }
+        const filesToSend = [...pendingAttachments];
+        clearPendingAttachments();
+
+        input.value = '';
+        input.style.height = 'auto';
+        const replySnapshot = activeReply;
+        cancelReply();
+
+        if (conn && conn.open) conn.send({ type: 'typing', isTyping: false });
+        await sendFileBatch(filesToSend, text, replySnapshot);
+        return;
+    }
+
+    // Case 2: Text-only message
     if (!text) return;
 
     const msgObj = {
