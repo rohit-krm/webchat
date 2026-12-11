@@ -533,3 +533,55 @@ async function flushPendingQueue() {
         hideTransferProgress();
     }
 }
+
+/**
+ * AUTO-RECOVERY WHEN INTERNET RETURNS OR PWA RETURNS TO FOREGROUND
+ */
+window.addEventListener('online', () => {
+    if (localStorage.getItem('zap_paired') === 'true') {
+        showToast("Back online • Reconnecting...");
+        bootPeerNetwork(false);
+    }
+});
+
+window.addEventListener('offline', () => {
+    isPartnerOnline = false;
+    setStatus('No internet • Offline', 'yellow');
+});
+
+document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && localStorage.getItem('zap_paired') === 'true') {
+        if (!peer || peer.destroyed || peer.disconnected || !conn || !conn.open) {
+            bootPeerNetwork(false);
+        } else {
+            flushPendingQueue();
+        }
+    }
+});
+
+function manualRefreshConnection(fullReload = false) {
+    document.getElementById('dropdown-menu')?.classList.add('hidden');
+    const icon = document.getElementById('header-refresh-icon');
+    if (icon) {
+        icon.classList.add('fa-spin');
+        setTimeout(() => icon.classList.remove('fa-spin'), 1200);
+    }
+
+    if (fullReload) {
+        location.reload();
+        return;
+    }
+
+    showToast("Refreshing connection...");
+    if (reconnectLoop) clearInterval(reconnectLoop);
+    if (pendingAttempt) {
+        try { pendingAttempt.close(); } catch (e) {}
+        pendingAttempt = null;
+    }
+    if (conn) {
+        try { conn.close(); } catch (e) {}
+        conn = null;
+    }
+    isPartnerOnline = false;
+    bootPeerNetwork(false);
+}
