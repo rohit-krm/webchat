@@ -1,11 +1,11 @@
-const CACHE_NAME = 'zap-p2p-v11';
+const CACHE_NAME = 'zap-p2p-v12';
 const ASSETS = [
     './',
     './index.html',
-    './storage.js?v=11',
-    './webrtc.js?v=11',
-    './media.js?v=11',
-    './app.js?v=11',
+    './storage.js?v=12',
+    './webrtc.js?v=12',
+    './media.js?v=12',
+    './app.js?v=12',
     './manifest.json'
 ];
 

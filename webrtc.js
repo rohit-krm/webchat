@@ -1,40 +1,68 @@
 /**
- * webrtc.js — PeerJS Connection, Bidirectional Auto-Dialer & 32KB Chunked Album/File Transfer
+ * webrtc.js — PeerJS Connection, Zombie-Link Watchdog, Auto-Recovery & 32KB Chunked Transfer
  */
 const CHUNK_SIZE = 32 * 1024; // 32 KB
 
 let peer = null;
 let conn = null;
 let reconnectLoop = null;
+let watchdogLoop = null;
+let rebootTimer = null;
 let pendingAttempt = null;
 let isPartnerOnline = false;
 let isSendingQueue = false;
+let lastPongReceived = 0;
 
 let incomingTransfer = null;
 let incomingChunks = [];
 let receivedBytes = 0;
 const incomingAlbums = new Map();
 
+function schedulePeerReboot(delayMs = 2000, showQRIfUnpaired = false) {
+    if (rebootTimer) clearTimeout(rebootTimer);
+    rebootTimer = setTimeout(() => {
+        rebootTimer = null;
+        if (localStorage.getItem('zap_paired') === 'true') {
+            bootPeerNetwork(showQRIfUnpaired);
+        }
+    }, delayMs);
+}
+
 function bootPeerNetwork(showQRIfUnpaired) {
-    if (peer && !peer.destroyed) peer.destroy();
+    if (rebootTimer) {
+        clearTimeout(rebootTimer);
+        rebootTimer = null;
+    }
+
+    if (peer) {
+        try { peer.removeAllListeners(); } catch (e) {}
+        try { if (!peer.destroyed) peer.destroy(); } catch (e) {}
+        peer = null;
+    }
 
     const partnerId = localStorage.getItem('zap_partner_id');
     setStatus(partnerId ? 'Connecting...' : 'Waiting for scan...', 'yellow');
 
     if (typeof Peer === 'undefined') {
-        setStatus('Ready (Offline mode)', 'yellow');
+        setStatus('Offline mode', 'yellow');
         return;
     }
 
-    peer = new Peer(myPeerId, {
-        debug: 0,
-        config: {
-            iceServers: [
-                { urls: 'stun:stun.l.google.com:19302' },
-                { urls: 'stun:stun1.l.google.com:19302' }
-            ]
-        }
-    });
+    try {
+        peer = new Peer(myPeerId, {
+            debug: 0,
+            config: {
+                iceServers: [
+                    { urls: 'stun:stun.l.google.com:19302' },
+                    { urls: 'stun:stun1.l.google.com:19302' },
+                    { urls: 'stun:stun2.l.google.com:19302' }
+                ]
+            }
+        });
+    } catch (e) {
+        schedulePeerReboot(2500, showQRIfUnpaired);
+        return;
+    }
 
     peer.on('open', (id) => {
         generateQR(id);
@@ -43,6 +71,7 @@ function bootPeerNetwork(showQRIfUnpaired) {
             openQRModal();
         }
         startBidirectionalDialer();
+        startConnectionWatchdog();
     });
 
     peer.on('connection', (incomingConn) => {
@@ -51,7 +80,9 @@ function bootPeerNetwork(showQRIfUnpaired) {
             incomingConn.close();
             return;
         }
-        if (conn && conn.open) conn.close();
+        if (conn && conn !== incomingConn) {
+            try { conn.close(); } catch (e) {}
+        }
         conn = incomingConn;
         setupConnectionHandlers();
     });
@@ -59,20 +90,31 @@ function bootPeerNetwork(showQRIfUnpaired) {
     peer.on('disconnected', () => {
         if (peer && !peer.destroyed) {
             setStatus('Reconnecting...', 'yellow');
-            peer.reconnect();
+            try {
+                peer.reconnect();
+            } catch (e) {
+                schedulePeerReboot(2000, showQRIfUnpaired);
+            }
         }
     });
 
+    peer.on('close', () => {
+        isPartnerOnline = false;
+        schedulePeerReboot(2000, showQRIfUnpaired);
+    });
+
     peer.on('error', (err) => {
-        if (err.type === 'unavailable-id') {
-            setStatus('Syncing...', 'yellow');
-            setTimeout(() => bootPeerNetwork(showQRIfUnpaired), 2000);
-        } else if (err.type === 'peer-unavailable') {
+        if (err.type === 'peer-unavailable') {
             if (!conn || !conn.open) {
                 isPartnerOnline = false;
                 setStatus('Offline • Auto-reconnecting', 'yellow');
             }
+            return;
         }
+        // Handle unavailable-id, network, socket-error, server-error, webrtc errors automatically
+        isPartnerOnline = false;
+        setStatus('Reconnecting...', 'yellow');
+        schedulePeerReboot(2000, showQRIfUnpaired);
     });
 }
 
@@ -82,33 +124,83 @@ function startBidirectionalDialer() {
     const tryDial = () => {
         const partnerId = localStorage.getItem('zap_partner_id');
         if (!partnerId || !peer || peer.destroyed || !peer.open) return;
-        if (conn && conn.open) return;
+        if (conn && conn.open && isIceHealthy(conn)) return;
 
         if (pendingAttempt && !pendingAttempt.open) {
             try { pendingAttempt.close(); } catch (e) {}
         }
 
-        const attempt = peer.connect(partnerId, { reliable: true });
-        pendingAttempt = attempt;
+        try {
+            const attempt = peer.connect(partnerId, { reliable: true });
+            pendingAttempt = attempt;
 
-        attempt.on('open', () => {
-            if (conn && conn.open && conn !== attempt) {
-                attempt.close();
-                return;
-            }
-            conn = attempt;
-            pendingAttempt = null;
-            setupConnectionHandlers();
-        });
+            attempt.on('open', () => {
+                if (conn && conn.open && isIceHealthy(conn) && conn !== attempt) {
+                    attempt.close();
+                    return;
+                }
+                conn = attempt;
+                pendingAttempt = null;
+                setupConnectionHandlers();
+            });
+        } catch (e) {}
     };
 
     tryDial();
-    reconnectLoop = setInterval(tryDial, 2500);
+    reconnectLoop = setInterval(tryDial, 2200);
+}
+
+function isIceHealthy(connection) {
+    if (!connection || !connection.open) return false;
+    const pc = connection.peerConnection;
+    if (!pc) return true;
+    const state = pc.iceConnectionState;
+    return state !== 'disconnected' && state !== 'failed' && state !== 'closed';
+}
+
+/**
+ * WATCHDOG: Detects silent mobile-data drops & zombie sockets every 3s
+ */
+function startConnectionWatchdog() {
+    if (watchdogLoop) clearInterval(watchdogLoop);
+
+    watchdogLoop = setInterval(() => {
+        if (localStorage.getItem('zap_paired') !== 'true') return;
+
+        // 1. Ensure PeerJS signaling socket is alive
+        if (!peer || peer.destroyed || !peer.open) {
+            if (!rebootTimer) bootPeerNetwork(false);
+            return;
+        }
+        if (peer.disconnected) {
+            try { peer.reconnect(); } catch (e) { schedulePeerReboot(1500, false); }
+            return;
+        }
+
+        // 2. Check active P2P connection health & heartbeat
+        if (conn) {
+            const iceDead = !isIceHealthy(conn);
+            const pingTimedOut = isPartnerOnline && lastPongReceived > 0 && (Date.now() - lastPongReceived > 9000);
+
+            if (iceDead || pingTimedOut) {
+                try { conn.close(); } catch (e) {}
+                conn = null;
+                isPartnerOnline = false;
+                setStatus('Offline • Auto-reconnecting', 'yellow');
+                return;
+            }
+
+            if (conn.open) {
+                try { conn.send({ type: 'ping' }); } catch (e) {}
+            }
+        }
+    }, 3000);
 }
 
 function setupConnectionHandlers() {
     const activate = async () => {
         isPartnerOnline = true;
+        lastPongReceived = Date.now();
         setStatus('Connected', 'green');
         closeQRModal();
         localStorage.setItem('zap_partner_id', conn.peer);
@@ -119,12 +211,37 @@ function setupConnectionHandlers() {
     if (conn.open) activate();
     else conn.on('open', activate);
 
+    if (conn.peerConnection) {
+        conn.peerConnection.oniceconnectionstatechange = () => {
+            if (!conn) return;
+            const st = conn.peerConnection?.iceConnectionState;
+            if (st === 'disconnected' || st === 'failed' || st === 'closed') {
+                try { conn.close(); } catch (e) {}
+                conn = null;
+                isPartnerOnline = false;
+                setStatus('Offline • Auto-reconnecting', 'yellow');
+            }
+        };
+    }
+
     conn.on('data', async (data) => {
+        lastPongReceived = Date.now();
+
+        if (data.type === 'ping') {
+            if (conn && conn.open) {
+                try { conn.send({ type: 'pong' }); } catch (e) {}
+            }
+            return;
+        }
+
+        if (data.type === 'pong') return;
+
         if (data.type === 'handshake') {
             localStorage.setItem('zap_peer_name', data.deviceName);
             if (data.peerId) localStorage.setItem('zap_partner_id', data.peerId);
             const peerEl = document.getElementById('peer-name-display');
             if (peerEl) peerEl.innerText = data.deviceName;
+            await flushPendingQueue();
             return;
         }
 
@@ -273,7 +390,6 @@ function setupConnectionHandlers() {
     });
 }
 
-// Selecting files from paperclip/camera adds them to the WhatsApp-style Attachment Tray
 function handleFileSelect(event) {
     const files = Array.from(event.target.files || []);
     event.target.value = '';
@@ -281,10 +397,9 @@ function handleFileSelect(event) {
     addFilesToAttachmentTray(files);
 }
 
-// Sends a batch of files (queues locally in IndexedDB if partner is offline)
 async function sendFileBatch(files, captionText, replySnapshot) {
     if (!files.length) return;
-    const isOnline = !!(conn && conn.open);
+    const isOnline = !!(conn && conn.open && isIceHealthy(conn));
 
     if (isOnline && isSendingQueue) {
         showToast("Wait for current transfer");
@@ -303,7 +418,6 @@ async function sendFileBatch(files, captionText, replySnapshot) {
     const imageFiles = validFiles.filter(f => f.type && f.type.startsWith('image/'));
     const otherFiles = validFiles.filter(f => !f.type || !f.type.startsWith('image/'));
 
-    // 1. Group 2+ images into an Album
     if (imageFiles.length >= 2) {
         const albumId = 'alb-' + Date.now() + '-' + Math.random().toString(36).substr(2, 5);
         const timestamp = Date.now();
@@ -357,7 +471,6 @@ async function sendFileBatch(files, captionText, replySnapshot) {
         await sendSingleFile(imageFiles[0], captionText, replySnapshot);
     }
 
-    // 2. Non-image files (PDFs, docs, videos)
     for (let i = 0; i < otherFiles.length; i++) {
         const cap = (imageFiles.length === 0 && i === 0) ? captionText : '';
         const rep = (imageFiles.length === 0 && i === 0) ? replySnapshot : null;
@@ -366,7 +479,7 @@ async function sendFileBatch(files, captionText, replySnapshot) {
 }
 
 async function sendSingleFile(file, caption, replyTo) {
-    const isOnline = !!(conn && conn.open);
+    const isOnline = !!(conn && conn.open && isIceHealthy(conn));
     if (!isOnline && file.size > MAX_CACHE_MEDIA_SIZE) {
         showToast("Offline queue supports files up to 5 MB");
         return;
@@ -467,7 +580,7 @@ async function streamFileOverWebRTC(file, meta) {
 }
 
 /**
- * AUTO-FLUSH OFFLINE QUEUE ON RECONNECT (Delivers all pending texts, albums & files in order)
+ * AUTO-FLUSH OFFLINE QUEUE ON RECONNECT
  */
 let isFlushingQueue = false;
 
@@ -476,7 +589,6 @@ async function flushPendingQueue() {
     isFlushingQueue = true;
 
     try {
-        // Merge in-memory undelivered messages and IndexedDB persisted undelivered messages
         const dbPending = await getPendingOutgoingMessages();
         const combinedMap = new Map();
         dbPending.forEach(m => combinedMap.set(m.id, m));
@@ -527,7 +639,6 @@ async function flushPendingQueue() {
             }
         }
     } catch (err) {
-        // Remaining undelivered messages stay safely in IndexedDB for next reconnect
     } finally {
         isFlushingQueue = false;
         hideTransferProgress();
@@ -535,12 +646,13 @@ async function flushPendingQueue() {
 }
 
 /**
- * AUTO-RECOVERY WHEN INTERNET RETURNS OR PWA RETURNS TO FOREGROUND
+ * AUTO-RECOVERY ON NETWORK CHANGE & INSTANT HEADER REFRESH
  */
 window.addEventListener('online', () => {
     if (localStorage.getItem('zap_paired') === 'true') {
-        showToast("Back online • Reconnecting...");
-        bootPeerNetwork(false);
+        setStatus('Network back • Reconnecting...', 'yellow');
+        // Wait 900ms for mobile data DNS/TLS routing to stabilize before opening WebSocket
+        schedulePeerReboot(900, false);
     }
 });
 
@@ -551,28 +663,28 @@ window.addEventListener('offline', () => {
 
 document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && localStorage.getItem('zap_paired') === 'true') {
-        if (!peer || peer.destroyed || peer.disconnected || !conn || !conn.open) {
-            bootPeerNetwork(false);
+        if (!peer || peer.destroyed || peer.disconnected || !conn || !conn.open || !isIceHealthy(conn)) {
+            schedulePeerReboot(400, false);
         } else {
             flushPendingQueue();
         }
     }
 });
 
-function manualRefreshConnection(fullReload = false) {
+function manualRefreshConnection(forceReload = false) {
     document.getElementById('dropdown-menu')?.classList.add('hidden');
     const icon = document.getElementById('header-refresh-icon');
     if (icon) {
         icon.classList.add('fa-spin');
-        setTimeout(() => icon.classList.remove('fa-spin'), 1200);
+        setTimeout(() => icon.classList.remove('fa-spin'), 1500);
     }
 
-    if (fullReload) {
+    if (forceReload) {
         location.reload();
         return;
     }
 
-    showToast("Refreshing connection...");
+    showToast("Reconnecting...");
     if (reconnectLoop) clearInterval(reconnectLoop);
     if (pendingAttempt) {
         try { pendingAttempt.close(); } catch (e) {}
@@ -584,4 +696,12 @@ function manualRefreshConnection(fullReload = false) {
     }
     isPartnerOnline = false;
     bootPeerNetwork(false);
+
+    // Safety net: if PeerJS signaling socket still didn't open within 2.5s, perform a clean reload
+    // (preserves all IndexedDB chats & pairing, gives fresh OS network stack)
+    setTimeout(() => {
+        if (localStorage.getItem('zap_paired') === 'true' && (!peer || !peer.open)) {
+            location.reload();
+        }
+    }, 2500);
 }
