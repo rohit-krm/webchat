@@ -107,12 +107,13 @@ function startBidirectionalDialer() {
 }
 
 function setupConnectionHandlers() {
-    const activate = () => {
+    const activate = async () => {
         isPartnerOnline = true;
         setStatus('Connected', 'green');
         closeQRModal();
         localStorage.setItem('zap_partner_id', conn.peer);
         conn.send({ type: 'handshake', deviceName: myDeviceName, peerId: myPeerId });
+        await flushPendingQueue();
     };
 
     if (conn.open) activate();
@@ -156,6 +157,10 @@ function setupConnectionHandlers() {
         }
 
         if (data.type === 'text') {
+            if (messageMap.has(data.id)) {
+                if (conn && conn.open) conn.send({ type: 'ack', id: data.id });
+                return;
+            }
             const msgObj = {
                 id: data.id,
                 sender: 'peer',
@@ -226,15 +231,21 @@ function setupConnectionHandlers() {
                 if (album.items.length >= meta.albumTotal) {
                     hideTransferProgress();
                     incomingAlbums.delete(meta.albumId);
-                    messageMap.set(album.id, album);
-                    renderMessage(album, true);
-                    await saveMessageToDB(album);
+                    if (!messageMap.has(album.id)) {
+                        messageMap.set(album.id, album);
+                        renderMessage(album, true);
+                        await saveMessageToDB(album);
+                    }
                     if (conn && conn.open) conn.send({ type: 'ack', id: album.id });
                 }
                 return;
             }
 
             hideTransferProgress();
+            if (messageMap.has(meta.id)) {
+                if (conn && conn.open) conn.send({ type: 'ack', id: meta.id });
+                return;
+            }
             const msgObj = {
                 id: meta.id,
                 sender: 'peer',
@@ -270,78 +281,97 @@ function handleFileSelect(event) {
     addFilesToAttachmentTray(files);
 }
 
-// Sends a batch of files (groups 2+ images into an album with caption)
+// Sends a batch of files (queues locally in IndexedDB if partner is offline)
 async function sendFileBatch(files, captionText, replySnapshot) {
     if (!files.length) return;
-    if (!conn || !conn.open) {
-        showToast("Partner offline");
-        return;
-    }
-    if (isSendingQueue) {
+    const isOnline = !!(conn && conn.open);
+
+    if (isOnline && isSendingQueue) {
         showToast("Wait for current transfer");
         return;
     }
 
-    isSendingQueue = true;
-    try {
-        const imageFiles = files.filter(f => f.type && f.type.startsWith('image/'));
-        const otherFiles = files.filter(f => !f.type || !f.type.startsWith('image/'));
+    const validFiles = files.filter(f => {
+        if (!isOnline && f.size > MAX_CACHE_MEDIA_SIZE) {
+            showToast(`${f.name}: Offline queue max 5 MB`);
+            return false;
+        }
+        return true;
+    });
+    if (!validFiles.length) return;
 
-        if (imageFiles.length >= 2) {
-            const albumId = 'alb-' + Date.now() + '-' + Math.random().toString(36).substr(2, 5);
-            const timestamp = Date.now();
-            const totalSize = imageFiles.reduce((acc, f) => acc + f.size, 0);
+    const imageFiles = validFiles.filter(f => f.type && f.type.startsWith('image/'));
+    const otherFiles = validFiles.filter(f => !f.type || !f.type.startsWith('image/'));
 
-            const albumObj = {
-                id: albumId,
-                sender: 'me',
-                type: 'album',
-                caption: captionText,
-                replyTo: replySnapshot,
-                delivered: false,
-                timestamp: timestamp,
-                size: totalSize,
-                items: imageFiles.map(f => ({
-                    fileName: f.name || `photo_${Date.now()}.png`,
-                    fileSize: f.size,
-                    mimeType: f.type,
-                    blob: f
-                }))
-            };
+    // 1. Group 2+ images into an Album
+    if (imageFiles.length >= 2) {
+        const albumId = 'alb-' + Date.now() + '-' + Math.random().toString(36).substr(2, 5);
+        const timestamp = Date.now();
+        const totalSize = imageFiles.reduce((acc, f) => acc + f.size, 0);
 
-            messageMap.set(albumObj.id, albumObj);
-            renderMessage(albumObj, true);
-            await saveMessageToDB(albumObj);
+        const albumObj = {
+            id: albumId,
+            sender: 'me',
+            type: 'album',
+            caption: captionText,
+            replyTo: replySnapshot,
+            delivered: false,
+            timestamp: timestamp,
+            size: totalSize,
+            items: imageFiles.map(f => ({
+                fileName: f.name || `photo_${Date.now()}.png`,
+                fileSize: f.size,
+                mimeType: f.type,
+                blob: f
+            }))
+        };
 
-            for (let i = 0; i < imageFiles.length; i++) {
-                await streamFileOverWebRTC(imageFiles[i], {
-                    id: `${albumId}-${i}`,
-                    albumId: albumId,
-                    albumIndex: i,
-                    albumTotal: imageFiles.length,
-                    caption: i === 0 ? captionText : '',
-                    replyTo: i === 0 ? replySnapshot : null,
-                    timestamp: timestamp
-                });
+        messageMap.set(albumObj.id, albumObj);
+        renderMessage(albumObj, true);
+        await saveMessageToDB(albumObj);
+
+        if (isOnline) {
+            isSendingQueue = true;
+            try {
+                for (let i = 0; i < imageFiles.length; i++) {
+                    await streamFileOverWebRTC(imageFiles[i], {
+                        id: `${albumId}-${i}`,
+                        albumId: albumId,
+                        albumIndex: i,
+                        albumTotal: imageFiles.length,
+                        caption: i === 0 ? captionText : '',
+                        replyTo: i === 0 ? replySnapshot : null,
+                        timestamp: timestamp
+                    });
+                }
+            } catch (err) {
+                showToast("Queued — will send when online");
+            } finally {
+                isSendingQueue = false;
+                hideTransferProgress();
             }
-        } else if (imageFiles.length === 1) {
-            await sendSingleFile(imageFiles[0], captionText, replySnapshot);
+        } else {
+            showToast("Queued — will send when partner comes online");
         }
+    } else if (imageFiles.length === 1) {
+        await sendSingleFile(imageFiles[0], captionText, replySnapshot);
+    }
 
-        for (let i = 0; i < otherFiles.length; i++) {
-            const cap = (imageFiles.length === 0 && i === 0) ? captionText : '';
-            const rep = (imageFiles.length === 0 && i === 0) ? replySnapshot : null;
-            await sendSingleFile(otherFiles[i], cap, rep);
-        }
-    } catch (err) {
-        showToast("Transfer interrupted");
-    } finally {
-        isSendingQueue = false;
-        hideTransferProgress();
+    // 2. Non-image files (PDFs, docs, videos)
+    for (let i = 0; i < otherFiles.length; i++) {
+        const cap = (imageFiles.length === 0 && i === 0) ? captionText : '';
+        const rep = (imageFiles.length === 0 && i === 0) ? replySnapshot : null;
+        await sendSingleFile(otherFiles[i], cap, rep);
     }
 }
 
 async function sendSingleFile(file, caption, replyTo) {
+    const isOnline = !!(conn && conn.open);
+    if (!isOnline && file.size > MAX_CACHE_MEDIA_SIZE) {
+        showToast("Offline queue supports files up to 5 MB");
+        return;
+    }
+
     const msgId = Date.now() + '-' + Math.random().toString(36).substr(2, 5);
     const timestamp = Date.now();
     const safeName = file.name || `file_${timestamp}`;
@@ -365,13 +395,26 @@ async function sendSingleFile(file, caption, replyTo) {
     renderMessage(msgObj, true);
     await saveMessageToDB(msgObj);
 
-    await streamFileOverWebRTC(file, {
-        id: msgId,
-        name: safeName,
-        caption: caption,
-        replyTo: replyTo,
-        timestamp: timestamp
-    });
+    if (!isOnline) {
+        showToast("Queued — will send when partner comes online");
+        return;
+    }
+
+    isSendingQueue = true;
+    try {
+        await streamFileOverWebRTC(file, {
+            id: msgId,
+            name: safeName,
+            caption: caption,
+            replyTo: replyTo,
+            timestamp: timestamp
+        });
+    } catch (err) {
+        showToast("Queued — will send when online");
+    } finally {
+        isSendingQueue = false;
+        hideTransferProgress();
+    }
 }
 
 async function streamFileOverWebRTC(file, meta) {
@@ -421,4 +464,72 @@ async function streamFileOverWebRTC(file, meta) {
 
     conn.send({ type: 'file-end', id: meta.id });
     await new Promise(r => setTimeout(r, 40));
+}
+
+/**
+ * AUTO-FLUSH OFFLINE QUEUE ON RECONNECT (Delivers all pending texts, albums & files in order)
+ */
+let isFlushingQueue = false;
+
+async function flushPendingQueue() {
+    if (isFlushingQueue || !conn || !conn.open) return;
+    isFlushingQueue = true;
+
+    try {
+        // Merge in-memory undelivered messages and IndexedDB persisted undelivered messages
+        const dbPending = await getPendingOutgoingMessages();
+        const combinedMap = new Map();
+        dbPending.forEach(m => combinedMap.set(m.id, m));
+        messageMap.forEach(m => {
+            if (m.sender === 'me' && !m.delivered) combinedMap.set(m.id, m);
+        });
+
+        const queue = Array.from(combinedMap.values()).sort((a, b) => a.timestamp - b.timestamp);
+        if (queue.length === 0) return;
+
+        showToast(`Delivering ${queue.length} queued message${queue.length > 1 ? 's' : ''}...`);
+
+        for (const msg of queue) {
+            if (!conn || !conn.open) break;
+
+            if (msg.type === 'text') {
+                conn.send({
+                    type: 'text',
+                    id: msg.id,
+                    text: msg.text,
+                    replyTo: msg.replyTo || null,
+                    timestamp: msg.timestamp
+                });
+                await new Promise(r => setTimeout(r, 50));
+            } else if (msg.type === 'file' && msg.blob) {
+                await streamFileOverWebRTC(msg.blob, {
+                    id: msg.id,
+                    name: msg.fileName,
+                    caption: msg.caption || '',
+                    replyTo: msg.replyTo || null,
+                    timestamp: msg.timestamp
+                });
+            } else if (msg.type === 'album' && Array.isArray(msg.items)) {
+                for (let i = 0; i < msg.items.length; i++) {
+                    const item = msg.items[i];
+                    if (!item.blob) continue;
+                    await streamFileOverWebRTC(item.blob, {
+                        id: `${msg.id}-${i}`,
+                        albumId: msg.id,
+                        albumIndex: i,
+                        albumTotal: msg.items.length,
+                        name: item.fileName,
+                        caption: i === 0 ? (msg.caption || '') : '',
+                        replyTo: i === 0 ? (msg.replyTo || null) : null,
+                        timestamp: msg.timestamp
+                    });
+                }
+            }
+        }
+    } catch (err) {
+        // Remaining undelivered messages stay safely in IndexedDB for next reconnect
+    } finally {
+        isFlushingQueue = false;
+        hideTransferProgress();
+    }
 }

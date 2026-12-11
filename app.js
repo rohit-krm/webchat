@@ -389,12 +389,8 @@ async function sendText() {
     const input = document.getElementById('msg-input');
     const text = input.value.trim();
 
-    // Case 1: Pending images/files are attached -> send them with text as caption
+    // Case 1: Pending images/files are attached -> send or queue them with text as caption
     if (pendingAttachments.length > 0) {
-        if (!conn || !conn.open) {
-            showToast("Partner offline");
-            return;
-        }
         const filesToSend = [...pendingAttachments];
         clearPendingAttachments();
 
@@ -440,6 +436,8 @@ async function sendText() {
             replyTo: msgObj.replyTo,
             timestamp: msgObj.timestamp
         });
+    } else {
+        showToast("Saved to queue • Sends when online");
     }
 }
 

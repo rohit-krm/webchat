@@ -84,6 +84,15 @@ async function loadMessagesFromDB() {
     if (container) container.scrollTop = container.scrollHeight;
 }
 
+async function getPendingOutgoingMessages() {
+    if (!db) return [];
+    const tx = db.transaction("messages", "readonly");
+    const all = await new Promise(res => { tx.objectStore("messages").getAll().onsuccess = e => res(e.target.result); });
+    return all
+        .filter(m => m.sender === 'me' && !m.delivered)
+        .sort((a, b) => a.timestamp - b.timestamp);
+}
+
 function updateStorageUI(bytes) {
     const mb = (bytes / (1024 * 1024)).toFixed(2);
     const usageEl = document.getElementById('storage-usage');
