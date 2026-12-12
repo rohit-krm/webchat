@@ -902,13 +902,23 @@ function setStatus(text, color) {
 }
 
 function toggleMenu() {
+    document.getElementById('call-menu')?.classList.add('hidden');
     document.getElementById('dropdown-menu')?.classList.toggle('hidden');
+}
+
+function toggleCallMenu() {
+    document.getElementById('dropdown-menu')?.classList.add('hidden');
+    document.getElementById('call-menu')?.classList.toggle('hidden');
 }
 
 document.addEventListener('click', (e) => {
     const menu = document.getElementById('dropdown-menu');
     if (menu && !menu.classList.contains('hidden') && !e.target.closest('.relative')) {
         menu.classList.add('hidden');
+    }
+    const callMenu = document.getElementById('call-menu');
+    if (callMenu && !callMenu.classList.contains('hidden') && !e.target.closest('.relative')) {
+        callMenu.classList.add('hidden');
     }
     const ctx = document.getElementById('context-menu');
     if (ctx && !ctx.classList.contains('hidden') && !e.target.closest('#context-menu')) {

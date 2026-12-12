@@ -160,9 +160,20 @@
                 </div>
 
                 <div class="flex items-center gap-1 shrink-0">
-                    <button type="button" id="header-refresh-btn" onclick="manualRefreshConnection()" title="Refresh & Reconnect" class="p-2 hover:bg-white/10 active:scale-90 rounded-full transition text-emerald-200">
-                        <i id="header-refresh-icon" class="fa-solid fa-arrows-rotate text-base"></i>
-                    </button>
+                    <!-- Call Dropdown Button (Video Call / Audio Call) -->
+                    <div class="relative">
+                        <button type="button" id="header-call-btn" onclick="toggleCallMenu()" title="Call" class="p-2 hover:bg-white/10 active:scale-90 rounded-full transition text-emerald-200">
+                            <i class="fa-solid fa-phone text-base"></i>
+                        </button>
+                        <div id="call-menu" class="hidden absolute right-0 mt-2 w-44 bg-white rounded-2xl shadow-2xl border border-slate-100 py-1.5 text-slate-700 z-30">
+                            <button type="button" onclick="startOutgoingCall('video')" class="w-full text-left px-4 py-2.5 text-sm hover:bg-emerald-50 font-medium flex items-center gap-2.5 text-slate-800">
+                                <i class="fa-solid fa-video text-emerald-600"></i> Video Call
+                            </button>
+                            <button type="button" onclick="startOutgoingCall('audio')" class="w-full text-left px-4 py-2.5 text-sm hover:bg-emerald-50 font-medium flex items-center gap-2.5 text-slate-800 border-t border-slate-100">
+                                <i class="fa-solid fa-phone text-emerald-600"></i> Audio Call
+                            </button>
+                        </div>
+                    </div>
                     <button type="button" onclick="openQRModal()" title="Show QR" class="p-2 hover:bg-white/10 rounded-full transition text-emerald-200">
                         <i class="fa-solid fa-qrcode text-base"></i>
                     </button>
@@ -366,6 +377,59 @@
     <!-- TOAST -->
     <div id="toast" class="hidden fixed top-16 left-1/2 -translate-x-1/2 bg-slate-900/95 text-white text-xs font-medium px-4 py-2 rounded-full shadow-xl border border-white/10 z-50"></div>
 
+        <!-- WHATSAPP-STYLE P2P AUDIO / VIDEO CALL OVERLAY -->
+    <div id="call-modal" class="hidden fixed inset-0 bg-slate-950 z-50 flex flex-col justify-between text-white select-none">
+        <!-- Remote Full-Screen Video (visible in Video Call) -->
+        <video id="remote-video" autoplay playsinline class="hidden absolute inset-0 w-full h-full object-cover bg-black"></video>
+
+        <!-- Picture-in-Picture Local Video -->
+        <video id="local-video" autoplay playsinline muted class="hidden absolute top-20 right-4 w-28 h-40 sm:w-32 sm:h-48 rounded-2xl object-cover bg-slate-900 border-2 border-white/25 shadow-2xl z-20"></video>
+
+        <!-- Top Caller Info Overlay -->
+        <div class="relative z-10 pt-10 pb-6 px-6 text-center bg-gradient-to-b from-black/75 via-black/35 to-transparent">
+            <div class="inline-flex items-center gap-1.5 bg-white/10 backdrop-blur-md px-3 py-1 rounded-full text-[11px] text-emerald-300 font-medium mb-4">
+                <i class="fa-solid fa-lock text-[10px]"></i> Local P2P Encrypted
+            </div>
+            <div id="call-avatar-wrap" class="w-24 h-24 rounded-full bg-gradient-to-tr from-amber-400 to-emerald-500 p-[3px] mx-auto mb-3 shadow-2xl">
+                <div class="w-full h-full rounded-full bg-slate-900 flex items-center justify-center text-amber-300 text-3xl">
+                    <i class="fa-solid fa-crown"></i>
+                </div>
+            </div>
+            <h3 id="call-peer-name" class="text-2xl font-bold tracking-tight text-white">Partner</h3>
+            <p id="call-status-label" class="text-sm text-emerald-300 font-medium mt-1">Calling...</p>
+            <p id="call-timer-label" class="hidden text-sm font-mono text-white/90 mt-1">00:00</p>
+        </div>
+
+        <!-- Bottom Call Controls -->
+        <div class="relative z-10 pb-10 pt-6 px-6 bg-gradient-to-t from-black/85 via-black/45 to-transparent">
+            <!-- Incoming Call Accept / Reject Controls -->
+            <div id="incoming-call-controls" class="hidden flex items-center justify-center gap-12">
+                <button type="button" onclick="rejectIncomingCall()" class="w-16 h-16 rounded-full bg-red-600 hover:bg-red-500 active:scale-90 text-white text-2xl flex items-center justify-center shadow-xl transition">
+                    <i class="fa-solid fa-phone-slash"></i>
+                </button>
+                <button type="button" onclick="acceptIncomingCall()" class="w-16 h-16 rounded-full bg-emerald-500 hover:bg-emerald-400 active:scale-90 text-white text-2xl flex items-center justify-center shadow-xl animate-bounce transition">
+                    <i id="incoming-accept-icon" class="fa-solid fa-phone"></i>
+                </button>
+            </div>
+
+            <!-- Active / Outgoing Call Controls -->
+            <div id="active-call-controls" class="flex items-center justify-center gap-5">
+                <button type="button" id="btn-toggle-mic" onclick="toggleCallMic()" title="Mute / Unmute" class="w-13 h-13 w-14 h-14 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md text-white text-lg flex items-center justify-center transition">
+                    <i id="icon-call-mic" class="fa-solid fa-microphone"></i>
+                </button>
+                <button type="button" id="btn-toggle-cam" onclick="toggleCallCam()" title="Camera On / Off" class="w-14 h-14 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md text-white text-lg flex items-center justify-center transition">
+                    <i id="icon-call-cam" class="fa-solid fa-video"></i>
+                </button>
+                <button type="button" id="btn-switch-cam" onclick="switchCallCamera()" title="Switch Camera" class="w-14 h-14 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md text-white text-lg flex items-center justify-center transition">
+                    <i class="fa-solid fa-camera-rotate"></i>
+                </button>
+                <button type="button" onclick="endActiveCall(true)" title="End Call" class="w-16 h-16 rounded-full bg-red-600 hover:bg-red-500 active:scale-90 text-white text-xl flex items-center justify-center shadow-xl transition">
+                    <i class="fa-solid fa-phone-slash"></i>
+                </button>
+            </div>
+        </div>
+    </div>
+
     <!-- QR SCANNER OVERLAY -->
     <div id="scanner-modal">
         <div class="p-4 flex justify-between items-center text-white bg-slate-900 border-b border-white/10">
@@ -393,9 +457,9 @@
         </div>
     </div>
 
-    <script src="storage.js?v=12"></script>
-    <script src="webrtc.js?v=12"></script>
-    <script src="media.js?v=12"></script>
-    <script src="app.js?v=12"></script>
+    <script src="storage.js?v=13"></script>
+    <script src="webrtc.js?v=13"></script>
+    <script src="media.js?v=13"></script>
+    <script src="app.js?v=13"></script>
 </body>
 </html>
