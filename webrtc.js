@@ -1,5 +1,5 @@
 /**
- * webrtc.js — PeerJS Connection, Zombie-Link Watchdog, Auto-Recovery & 32KB Chunked Transfer
+ * webrtc.js — Sub-Second Pairing, Instant LAN/Internet Reconnect & 32KB Chunked Transfer
  */
 const CHUNK_SIZE = 32 * 1024; // 32 KB
 
@@ -8,6 +8,7 @@ let conn = null;
 let reconnectLoop = null;
 let watchdogLoop = null;
 let rebootTimer = null;
+let fastDialTimers = [];
 let pendingAttempt = null;
 let isPartnerOnline = false;
 let isSendingQueue = false;
@@ -18,21 +19,27 @@ let incomingChunks = [];
 let receivedBytes = 0;
 const incomingAlbums = new Map();
 
-function schedulePeerReboot(delayMs = 2000, showQRIfUnpaired = false) {
+function clearFastDialTimers() {
+    fastDialTimers.forEach(t => clearTimeout(t));
+    fastDialTimers = [];
+}
+
+function schedulePeerReboot(delayMs = 800, showQRIfUnpaired = false, useEphemeralAlias = false) {
     if (rebootTimer) clearTimeout(rebootTimer);
     rebootTimer = setTimeout(() => {
         rebootTimer = null;
         if (localStorage.getItem('zap_paired') === 'true') {
-            bootPeerNetwork(showQRIfUnpaired);
+            bootPeerNetwork(showQRIfUnpaired, useEphemeralAlias);
         }
     }, delayMs);
 }
 
-function bootPeerNetwork(showQRIfUnpaired) {
+function bootPeerNetwork(showQRIfUnpaired, useEphemeralAlias = false) {
     if (rebootTimer) {
         clearTimeout(rebootTimer);
         rebootTimer = null;
     }
+    clearFastDialTimers();
 
     if (peer) {
         try { peer.removeAllListeners(); } catch (e) {}
@@ -48,24 +55,30 @@ function bootPeerNetwork(showQRIfUnpaired) {
         return;
     }
 
+    // Use permanent myPeerId by default so 2-day-later reconnects find each other immediately.
+    // If signaling server still holds old socket during rapid refresh ('unavailable-id'),
+    // switch immediately to an ephemeral alias so we connect in <1s instead of waiting 2 minutes!
+    const activeSignalingId = useEphemeralAlias
+        ? `${myPeerId}-r${Math.random().toString(36).substring(2, 6)}`
+        : myPeerId;
+
+    const iceConfig = navigator.onLine
+        ? { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }], iceCandidatePoolSize: 4, iceTransportPolicy: 'all' }
+        : { iceServers: [], iceCandidatePoolSize: 2 };
+
     try {
-        peer = new Peer(myPeerId, {
+        peer = new Peer(activeSignalingId, {
             debug: 0,
-            config: {
-                iceServers: [
-                    { urls: 'stun:stun.l.google.com:19302' },
-                    { urls: 'stun:stun1.l.google.com:19302' },
-                    { urls: 'stun:stun2.l.google.com:19302' }
-                ]
-            }
+            config: iceConfig
         });
     } catch (e) {
-        schedulePeerReboot(2500, showQRIfUnpaired);
+        schedulePeerReboot(1000, showQRIfUnpaired, false);
         return;
     }
 
-    peer.on('open', (id) => {
-        generateQR(id);
+    peer.on('open', () => {
+        // Always render permanent myPeerId in QR so saved pairing stays consistent
+        generateQR(myPeerId);
         const currentPartner = localStorage.getItem('zap_partner_id');
         if (showQRIfUnpaired && !currentPartner) {
             openQRModal();
@@ -76,7 +89,9 @@ function bootPeerNetwork(showQRIfUnpaired) {
 
     peer.on('connection', (incomingConn) => {
         const savedPartner = localStorage.getItem('zap_partner_id');
-        if (savedPartner && incomingConn.peer !== savedPartner) {
+        // Accept if unpaired (first QR scan) OR if incoming peer matches saved partner (including alias)
+        const incomingBaseId = (incomingConn.peer || '').replace(/-r[a-z0-9]+$/, '');
+        if (savedPartner && incomingBaseId !== savedPartner) {
             incomingConn.close();
             return;
         }
@@ -87,55 +102,62 @@ function bootPeerNetwork(showQRIfUnpaired) {
         setupConnectionHandlers();
     });
 
-    peer.on('call', (incomingMediaCall) => {
-        handleIncomingPeerCall(incomingMediaCall);
-    });
-
     peer.on('disconnected', () => {
         if (peer && !peer.destroyed) {
             setStatus('Reconnecting...', 'yellow');
             try {
                 peer.reconnect();
             } catch (e) {
-                schedulePeerReboot(2000, showQRIfUnpaired);
+                schedulePeerReboot(800, showQRIfUnpaired, false);
             }
         }
     });
 
     peer.on('close', () => {
         isPartnerOnline = false;
-        schedulePeerReboot(2000, showQRIfUnpaired);
+        schedulePeerReboot(800, showQRIfUnpaired, false);
     });
 
     peer.on('error', (err) => {
+        if (err.type === 'unavailable-id') {
+            // Instant bypass: don't wait 2 minutes for signaling server timeout!
+            bootPeerNetwork(showQRIfUnpaired, true);
+            return;
+        }
         if (err.type === 'peer-unavailable') {
             if (!conn || !conn.open) {
                 isPartnerOnline = false;
-                setStatus('Offline • Auto-reconnecting', 'yellow');
+                setStatus('Waiting for partner...', 'yellow');
             }
             return;
         }
-        // Handle unavailable-id, network, socket-error, server-error, webrtc errors automatically
         isPartnerOnline = false;
         setStatus('Reconnecting...', 'yellow');
-        schedulePeerReboot(2000, showQRIfUnpaired);
+        schedulePeerReboot(1000, showQRIfUnpaired, false);
     });
 }
 
 function startBidirectionalDialer() {
     if (reconnectLoop) clearInterval(reconnectLoop);
+    clearFastDialTimers();
 
     const tryDial = () => {
         const partnerId = localStorage.getItem('zap_partner_id');
         if (!partnerId || !peer || peer.destroyed || !peer.open) return;
         if (conn && conn.open && isIceHealthy(conn)) return;
 
+        // Avoid killing a brand-new attempt that is still in the middle of ICE handshake (< 1.5s old)
+        if (pendingAttempt && !pendingAttempt.open && (Date.now() - (pendingAttempt._startedAt || 0) < 1400)) {
+            return;
+        }
         if (pendingAttempt && !pendingAttempt.open) {
             try { pendingAttempt.close(); } catch (e) {}
+            pendingAttempt = null;
         }
 
         try {
             const attempt = peer.connect(partnerId, { reliable: true });
+            attempt._startedAt = Date.now();
             pendingAttempt = attempt;
 
             attempt.on('open', () => {
@@ -147,11 +169,19 @@ function startBidirectionalDialer() {
                 pendingAttempt = null;
                 setupConnectionHandlers();
             });
+
+            attempt.on('error', () => {
+                if (pendingAttempt === attempt) pendingAttempt = null;
+            });
         } catch (e) {}
     };
 
+    // Rapid burst dialing for sub-second connection right after QR scan or page refresh
     tryDial();
-    reconnectLoop = setInterval(tryDial, 2200);
+    fastDialTimers.push(setTimeout(tryDial, 250));
+    fastDialTimers.push(setTimeout(tryDial, 650));
+    fastDialTimers.push(setTimeout(tryDial, 1200));
+    reconnectLoop = setInterval(tryDial, 1500);
 }
 
 function isIceHealthy(connection) {
@@ -163,7 +193,7 @@ function isIceHealthy(connection) {
 }
 
 /**
- * WATCHDOG: Detects silent mobile-data drops & zombie sockets every 3s
+ * WATCHDOG: Detects silent network drops & zombie sockets every 2.5s
  */
 function startConnectionWatchdog() {
     if (watchdogLoop) clearInterval(watchdogLoop);
@@ -171,26 +201,24 @@ function startConnectionWatchdog() {
     watchdogLoop = setInterval(() => {
         if (localStorage.getItem('zap_paired') !== 'true') return;
 
-        // 1. Ensure PeerJS signaling socket is alive
         if (!peer || peer.destroyed || !peer.open) {
-            if (!rebootTimer) bootPeerNetwork(false);
+            if (!rebootTimer) bootPeerNetwork(false, false);
             return;
         }
         if (peer.disconnected) {
-            try { peer.reconnect(); } catch (e) { schedulePeerReboot(1500, false); }
+            try { peer.reconnect(); } catch (e) { schedulePeerReboot(800, false, false); }
             return;
         }
 
-        // 2. Check active P2P connection health & heartbeat
         if (conn) {
             const iceDead = !isIceHealthy(conn);
-            const pingTimedOut = isPartnerOnline && lastPongReceived > 0 && (Date.now() - lastPongReceived > 9000);
+            const pingTimedOut = isPartnerOnline && lastPongReceived > 0 && (Date.now() - lastPongReceived > 8000);
 
             if (iceDead || pingTimedOut) {
                 try { conn.close(); } catch (e) {}
                 conn = null;
                 isPartnerOnline = false;
-                setStatus('Offline • Auto-reconnecting', 'yellow');
+                setStatus('Waiting for partner...', 'yellow');
                 return;
             }
 
@@ -198,16 +226,24 @@ function startConnectionWatchdog() {
                 try { conn.send({ type: 'ping' }); } catch (e) {}
             }
         }
-    }, 3000);
+    }, 2500);
 }
 
 function setupConnectionHandlers() {
     const activate = async () => {
         isPartnerOnline = true;
         lastPongReceived = Date.now();
+        clearFastDialTimers();
         setStatus('Connected', 'green');
         closeQRModal();
-        localStorage.setItem('zap_partner_id', conn.peer);
+
+        // Store permanent base partner ID (strip ephemeral suffix if any)
+        const cleanPartnerId = (conn.peer || '').replace(/-r[a-z0-9]+$/, '');
+        if (cleanPartnerId) {
+            localStorage.setItem('zap_partner_id', cleanPartnerId);
+        }
+        localStorage.setItem('zap_paired', 'true');
+
         conn.send({ type: 'handshake', deviceName: myDeviceName, peerId: myPeerId });
         await flushPendingQueue();
     };
@@ -223,7 +259,7 @@ function setupConnectionHandlers() {
                 try { conn.close(); } catch (e) {}
                 conn = null;
                 isPartnerOnline = false;
-                setStatus('Offline • Auto-reconnecting', 'yellow');
+                setStatus('Waiting for partner...', 'yellow');
             }
         };
     }
@@ -242,7 +278,12 @@ function setupConnectionHandlers() {
 
         if (data.type === 'handshake') {
             localStorage.setItem('zap_peer_name', data.deviceName);
-            if (data.peerId) localStorage.setItem('zap_partner_id', data.peerId);
+            if (data.peerId) {
+                const cleanId = data.peerId.replace(/-r[a-z0-9]+$/, '');
+                localStorage.setItem('zap_partner_id', cleanId);
+            }
+            localStorage.setItem('zap_paired', 'true');
+            closeQRModal();
             const peerEl = document.getElementById('peer-name-display');
             if (peerEl) peerEl.innerText = data.deviceName;
             await flushPendingQueue();
@@ -277,8 +318,18 @@ function setupConnectionHandlers() {
             return;
         }
 
-        if (data.type === 'call-invite') {
-            prepareIncomingCallUI(data.callType || 'audio');
+        if (data.type === 'call-invite' || data.type === 'rtc-call-offer') {
+            handleIncomingDataChannelCallOffer(data);
+            return;
+        }
+
+        if (data.type === 'rtc-call-answer') {
+            handleIncomingDataChannelCallAnswer(data);
+            return;
+        }
+
+        if (data.type === 'rtc-call-ice') {
+            handleIncomingDataChannelCallIce(data);
             return;
         }
 
@@ -407,7 +458,7 @@ function setupConnectionHandlers() {
     conn.on('close', () => {
         conn = null;
         isPartnerOnline = false;
-        setStatus('Offline • Auto-reconnecting', 'yellow');
+        setStatus('Waiting for partner...', 'yellow');
     });
 }
 
@@ -728,10 +779,11 @@ function manualRefreshConnection(forceReload = false) {
 }
 
 /**
- * LOCAL P2P AUDIO & VIDEO CALLING (Direct LAN / WebRTC MediaStream)
+ * LOCAL P2P AUDIO & VIDEO CALLING (Signaled directly over active DataChannel — works 100% offline on LAN/Hotspot!)
  */
-let activeMediaCall = null;
-let pendingIncomingCall = null;
+let callPeerConnection = null;
+let pendingOfferPayload = null;
+let pendingRemoteIceQueue = [];
 let localMediaStream = null;
 let currentCallType = 'audio';
 let isMicMuted = false;
@@ -858,17 +910,66 @@ function attachRemoteStream(stream) {
     if (remoteVid) {
         remoteVid.srcObject = stream;
         remoteVid.classList.remove('hidden');
+        remoteVid.play().catch(() => {});
+    }
+}
+
+function createCallRTCPeerConnection() {
+    // Use empty iceServers when offline so local LAN host candidates connect instantaneously without STUN wait
+    const rtcConfig = navigator.onLine
+        ? { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] }
+        : { iceServers: [] };
+
+    const pc = new RTCPeerConnection(rtcConfig);
+
+    pc.onicecandidate = (event) => {
+        if (event.candidate && conn && conn.open) {
+            try {
+                conn.send({
+                    type: 'rtc-call-ice',
+                    candidate: event.candidate.toJSON ? event.candidate.toJSON() : event.candidate
+                });
+            } catch (e) {}
+        }
+    };
+
+    pc.ontrack = (event) => {
+        if (event.streams && event.streams[0]) {
+            attachRemoteStream(event.streams[0]);
+        } else {
+            const inboundStream = new MediaStream([event.track]);
+            attachRemoteStream(inboundStream);
+        }
+    };
+
+    pc.onconnectionstatechange = () => {
+        const st = pc.connectionState;
+        if (st === 'failed' || st === 'closed') {
+            endActiveCall(false);
+        }
+    };
+
+    return pc;
+}
+
+async function flushQueuedCallIce() {
+    if (!callPeerConnection || !callPeerConnection.remoteDescription) return;
+    while (pendingRemoteIceQueue.length > 0) {
+        const cand = pendingRemoteIceQueue.shift();
+        try {
+            await callPeerConnection.addIceCandidate(new RTCIceCandidate(cand));
+        } catch (e) {}
     }
 }
 
 async function startOutgoingCall(callType) {
     document.getElementById('call-menu')?.classList.add('hidden');
 
-    if (!conn || !conn.open || !peer || peer.destroyed) {
-        showToast("Partner offline — connect first to call");
+    if (!conn || !conn.open) {
+        showToast("Connect with partner first");
         return;
     }
-    if (activeMediaCall || pendingIncomingCall) {
+    if (callPeerConnection || pendingOfferPayload) {
         showToast("Already in a call");
         return;
     }
@@ -876,6 +977,7 @@ async function startOutgoingCall(callType) {
     isMicMuted = false;
     isCamOff = false;
     useFrontCamera = true;
+    pendingRemoteIceQueue = [];
     updateCallControlIcons();
 
     try {
@@ -884,23 +986,18 @@ async function startOutgoingCall(callType) {
         attachLocalStream(stream, callType === 'video');
         startRingtone(false);
 
-        // Notify partner of call type before dialing media stream
-        conn.send({ type: 'call-invite', callType: callType });
+        const pc = createCallRTCPeerConnection();
+        callPeerConnection = pc;
+        stream.getTracks().forEach(track => pc.addTrack(track, stream));
 
-        const call = peer.call(conn.peer, stream, { metadata: { callType: callType } });
-        activeMediaCall = call;
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
 
-        call.on('stream', (remoteStream) => {
-            attachRemoteStream(remoteStream);
-        });
-
-        call.on('close', () => {
-            endActiveCall(false);
-        });
-
-        call.on('error', () => {
-            showToast("Call connection failed");
-            endActiveCall(false);
+        // Send offer directly over existing local P2P DataChannel (works without internet!)
+        conn.send({
+            type: 'rtc-call-offer',
+            callType: callType,
+            sdp: { type: offer.type, sdp: offer.sdp }
         });
     } catch (err) {
         showToast("Allow camera/mic permission to call");
@@ -908,33 +1005,31 @@ async function startOutgoingCall(callType) {
     }
 }
 
-function prepareIncomingCallUI(callType) {
-    if (activeMediaCall) return;
+function handleIncomingDataChannelCallOffer(data) {
+    if (callPeerConnection) {
+        if (conn && conn.open) {
+            try { conn.send({ type: 'call-reject' }); } catch (e) {}
+        }
+        return;
+    }
+    pendingOfferPayload = data;
+    pendingRemoteIceQueue = [];
+    const callType = data.callType || 'audio';
     currentCallType = callType;
     openCallOverlay('incoming', callType, callType === 'video' ? 'Incoming video call...' : 'Incoming audio call...');
     startRingtone(true);
 }
 
-function handleIncomingPeerCall(incomingCall) {
-    if (activeMediaCall) {
-        incomingCall.close();
-        return;
-    }
-    pendingIncomingCall = incomingCall;
-    const callType = incomingCall.metadata?.callType || currentCallType || 'audio';
-    openCallOverlay('incoming', callType, callType === 'video' ? 'Incoming video call...' : 'Incoming audio call...');
-    startRingtone(true);
-
-    incomingCall.on('close', () => {
-        if (pendingIncomingCall === incomingCall) {
-            endActiveCall(false);
-        }
-    });
-}
-
 async function acceptIncomingCall() {
     stopRingtone();
-    const callType = pendingIncomingCall?.metadata?.callType || currentCallType || 'audio';
+    const offerData = pendingOfferPayload;
+    pendingOfferPayload = null;
+    if (!offerData || !offerData.sdp) {
+        endActiveCall(false);
+        return;
+    }
+
+    const callType = offerData.callType || 'audio';
     isMicMuted = false;
     isCamOff = false;
     useFrontCamera = true;
@@ -945,19 +1040,20 @@ async function acceptIncomingCall() {
         openCallOverlay('active', callType, 'Connecting...');
         attachLocalStream(stream, callType === 'video');
 
-        if (pendingIncomingCall) {
-            activeMediaCall = pendingIncomingCall;
-            pendingIncomingCall = null;
-            activeMediaCall.answer(stream);
+        const pc = createCallRTCPeerConnection();
+        callPeerConnection = pc;
+        stream.getTracks().forEach(track => pc.addTrack(track, stream));
 
-            activeMediaCall.on('stream', (remoteStream) => {
-                attachRemoteStream(remoteStream);
-            });
-            activeMediaCall.on('close', () => {
-                endActiveCall(false);
-            });
-            activeMediaCall.on('error', () => {
-                endActiveCall(false);
+        await pc.setRemoteDescription(new RTCSessionDescription(offerData.sdp));
+        await flushQueuedCallIce();
+
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+
+        if (conn && conn.open) {
+            conn.send({
+                type: 'rtc-call-answer',
+                sdp: { type: answer.type, sdp: answer.sdp }
             });
         }
     } catch (err) {
@@ -966,14 +1062,33 @@ async function acceptIncomingCall() {
     }
 }
 
+async function handleIncomingDataChannelCallAnswer(data) {
+    if (!callPeerConnection || !data.sdp) return;
+    try {
+        await callPeerConnection.setRemoteDescription(new RTCSessionDescription(data.sdp));
+        await flushQueuedCallIce();
+    } catch (e) {
+        endActiveCall(false);
+    }
+}
+
+async function handleIncomingDataChannelCallIce(data) {
+    if (!data.candidate) return;
+    if (callPeerConnection && callPeerConnection.remoteDescription) {
+        try {
+            await callPeerConnection.addIceCandidate(new RTCIceCandidate(data.candidate));
+        } catch (e) {}
+    } else {
+        pendingRemoteIceQueue.push(data.candidate);
+    }
+}
+
 function rejectIncomingCall() {
     stopRingtone();
+    pendingOfferPayload = null;
+    pendingRemoteIceQueue = [];
     if (conn && conn.open) {
         try { conn.send({ type: 'call-reject' }); } catch (e) {}
-    }
-    if (pendingIncomingCall) {
-        try { pendingIncomingCall.close(); } catch (e) {}
-        pendingIncomingCall = null;
     }
     endActiveCall(false);
 }
@@ -981,18 +1096,16 @@ function rejectIncomingCall() {
 function endActiveCall(notifyPeer = true) {
     stopRingtone();
     stopCallTimer();
+    pendingOfferPayload = null;
+    pendingRemoteIceQueue = [];
 
     if (notifyPeer && conn && conn.open) {
         try { conn.send({ type: 'call-end' }); } catch (e) {}
     }
 
-    if (activeMediaCall) {
-        try { activeMediaCall.close(); } catch (e) {}
-        activeMediaCall = null;
-    }
-    if (pendingIncomingCall) {
-        try { pendingIncomingCall.close(); } catch (e) {}
-        pendingIncomingCall = null;
+    if (callPeerConnection) {
+        try { callPeerConnection.close(); } catch (e) {}
+        callPeerConnection = null;
     }
     if (localMediaStream) {
         localMediaStream.getTracks().forEach(t => t.stop());
@@ -1032,8 +1145,8 @@ async function switchCallCamera() {
         const newVideoTrack = newStream.getVideoTracks()[0];
         const oldVideoTrack = localMediaStream.getVideoTracks()[0];
 
-        if (activeMediaCall && activeMediaCall.peerConnection) {
-            const sender = activeMediaCall.peerConnection.getSenders().find(s => s.track && s.track.kind === 'video');
+        if (callPeerConnection) {
+            const sender = callPeerConnection.getSenders().find(s => s.track && s.track.kind === 'video');
             if (sender) await sender.replaceTrack(newVideoTrack);
         }
 

@@ -21,9 +21,21 @@ if (!myDeviceName) {
 const deviceLabelEl = document.getElementById('my-device-label');
 if (deviceLabelEl) deviceLabelEl.innerText = myDeviceName;
 
+function generateUniqueDeviceId() {
+    if (window.crypto && typeof window.crypto.randomUUID === 'function') {
+        return 'zap-' + window.crypto.randomUUID().replace(/-/g, '').slice(0, 16);
+    }
+    const arr = new Uint32Array(2);
+    if (window.crypto && window.crypto.getRandomValues) {
+        window.crypto.getRandomValues(arr);
+        return 'zap-' + arr[0].toString(36) + arr[1].toString(36) + Date.now().toString(36);
+    }
+    return 'zap-' + Math.random().toString(36).substring(2, 10) + Date.now().toString(36);
+}
+
 let myPeerId = (localStorage.getItem('zap_my_peer_id') || '').trim();
-if (!myPeerId) {
-    myPeerId = 'zap-' + Math.random().toString(36).substring(2, 10) + Date.now().toString(36).slice(-4);
+if (!myPeerId || myPeerId.length < 10) {
+    myPeerId = generateUniqueDeviceId();
     localStorage.setItem('zap_my_peer_id', myPeerId);
 }
 
@@ -179,11 +191,12 @@ async function startScanQR() {
 
         const onScanSuccess = (decodedText) => {
             const cleanId = decodedText.trim();
-            if (!cleanId.startsWith('zap-')) return;
+            if (!cleanId.startsWith('zap-') || cleanId === myPeerId) return;
             stopScanQR();
             localStorage.setItem('zap_paired', 'true');
             localStorage.setItem('zap_partner_id', cleanId);
             showChatScreen();
+            setStatus('Pairing instantly...', 'yellow');
             bootPeerNetwork(false);
         };
 
