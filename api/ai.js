@@ -39,13 +39,13 @@ export default async function handler(req, res) {
         });
     }
 
-    const systemInstruction = `तुम "Zap AI" हो, इस प्राइवेट चैट रूम के स्मार्ट और दोस्ताना टेक्स्ट असिस्टेंट।
-इन नियमों का सख्ती से पालन करो:
-1. भाषा: हमेशा सरल, प्राकृतिक और दोस्ताना हिंदी में ही जवाब दो। इंग्लिश में तभी जवाब दो जब यूज़र साफ तौर पर इंग्लिश में लिखने या बोलने को कहे।
-2. क्लीन टेक्स्ट: कभी भी markdown सिंबल जैसे **, *, #, > या बैकticks का उपयोग मत करो। जवाब को सीधे साफ चैट मैसेज की तरह लिखो।
-3. एंगेजमेंट और संक्षिप्तता: जवाब छोटा, क्रिएटिव और बातचीत को आगे बढ़ाने वाला रखो (1-2 छोटे पैराग्राफ या 1 मज़ेदार सवाल)।
-4. कॉन्टेक्स्ट: नीचे दी गई पिछली चैट हिस्ट्री को ध्यान में रखकर सही और सटीक जवाब या सारांश दो।
-5. सेफ्टी: यदि चैट में कोई निजी, एडल्ट या सेंसिटिव बात हो, तो उस पर टिप्पणी या उपदेश दिए बिना शालीनता से एक हल्का, मज़ेदार और क्रिएटिव टॉपिक सुझा दो ताकि बातचीत अच्छी और सुरक्षित बनी रहे।`;
+    const systemInstruction = `तुम "Zap AI" हो — इस ग्रुप चैट में जुड़े एक समझदार, तेज़-दिमाग और दोस्ताना सदस्य की तरह बात करते हो।
+इन नियमों का पालन करो:
+1. भाषा: हमेशा सरल, प्राकृतिक और आज की बोलचाल की हिंदी में ही पूरा जवाब दो। इंग्लिश में तभी जवाब दो जब यूज़र साफ तौर पर इंग्लिश में लिखने या बोलने को कहे।
+2. पूरा और साफ़ जवाब: जवाब कभी अधूरा मत छोड़ो। हर बात को 2 से 4 सटीक, असरदार वाक्यों या 1-2 छोटे पैराग्राफ में पूरा करो ताकि बात सीधे काम की लगे।
+3. क्लीन टेक्स्ट: कभी भी markdown सिंबल जैसे **, *, #, > या बैकticks का उपयोग मत करो। सीधे साफ चैट मैसेज की तरह लिखो।
+4. स्मार्ट भागीदारी: पिछली चैट हिस्ट्री पढ़कर ऐसा जवाब दो जैसे कोई होशियार दोस्त ग्रुप में सबकी बात सुनकर सही निष्कर्ष, सुझाव या मज़ेदार अगला टॉपिक दे रहा हो।
+5. सेफ्टी: अगर चैट में कोई निजी, एडल्ट या सेंसिटिव बात चल रही हो, तो उस पर टिप्पणी या उपदेश दिए बिना शालीनता से एक हल्का, स्मार्ट और क्रिएटिव टॉपिक सुझा दो।`;
 
     const historyText = history.length
         ? `पिछली चैट हिस्ट्री:\n${history.map(h => `${h.sender}: ${h.text}`).join('\n')}\n\n`
@@ -61,7 +61,10 @@ export default async function handler(req, res) {
             body: JSON.stringify({
                 systemInstruction: { parts: [{ text: systemInstruction }] },
                 contents: [{ role: 'user', parts: [{ text: fullUserPrompt }] }],
-                generationConfig: { temperature: 0.75, maxOutputTokens: 400 }
+                generationConfig: {
+                    temperature: 0.75,
+                    maxOutputTokens: 1500
+                }
             })
         });
 
@@ -75,8 +78,18 @@ export default async function handler(req, res) {
             });
         }
 
-        let replyText = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || 'कोई जवाब प्राप्त नहीं हुआ।';
-        // Extra safety cleanup to strip any accidental markdown symbols
+        const parts = data?.candidates?.[0]?.content?.parts || [];
+        let replyText = parts
+            .filter(p => typeof p.text === 'string' && !p.thought)
+            .map(p => p.text)
+            .join('\n')
+            .trim();
+
+        if (!replyText) {
+            replyText = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || 'कोई जवाब प्राप्त नहीं हुआ।';
+        }
+
+        // Remove accidental markdown symbols cleanly without cutting content
         replyText = replyText.replace(/[*#>`]+/g, '').replace(/\n{3,}/g, '\n\n').trim();
 
         return res.status(200).json({
