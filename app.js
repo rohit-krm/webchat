@@ -628,8 +628,20 @@ async function deleteCurrentChat() {
 // ==============================================================================
 function autoResizeTextarea(el) { el.style.height = 'auto'; el.style.height = Math.min(el.scrollHeight, 96) + 'px'; }
 let lastTypingSent = 0;
+function selectMentionAI() {
+    const inp = document.getElementById('msg-input');
+    if (!inp) return;
+    inp.value = inp.value.replace(/@[a-zA-Z]*$/, '@ai ');
+    if (!/^@ai\s/i.test(inp.value)) inp.value = '@ai ';
+    document.getElementById('mention-popup')?.classList.add('hidden');
+    inp.focus();
+    autoResizeTextarea(inp);
+}
+
 function handleInputTyping(el) {
     autoResizeTextarea(el);
+    const showMention = /(^|\s)@[a-zA-Z]{0,2}$/.test(el.value);
+    document.getElementById('mention-popup')?.classList.toggle('hidden', !showMention);
     if (!conn?.open) return;
     const now = Date.now();
     if (now - lastTypingSent > 1500) {
@@ -660,7 +672,7 @@ async function sendText() {
         chatId: getActivePartnerId(), sender: 'me', type: 'text', text,
         replyTo: activeReply, delivered: false, timestamp: Date.now(), size: text.length * 2
     };
-    input.value = ''; input.style.height = 'auto'; input.focus(); cancelReply();
+    input.value = ''; input.style.height = 'auto'; document.getElementById('mention-popup')?.classList.add('hidden'); input.focus(); cancelReply();
     messageMap.set(msgObj.id, msgObj);
     renderMessage(msgObj, true);
     await saveMessageToDB(msgObj);
@@ -802,6 +814,7 @@ async function applyReactionLocal(id, emoji, broadcast) {
     if (broadcast) broadcastPacket({ type: 'reaction', id, emoji });
 }
 
+let lastRenderedSenderKey = '';
 function renderMessage(msg, animate) {
     const c = document.getElementById('messages-container'); if (!c) return;
     const isMe = msg.sender === 'me';
@@ -813,7 +826,11 @@ function renderMessage(msg, animate) {
     const bubble = document.createElement('div');
     bubble.className = `bubble-card max-w-[85%] rounded-2xl ${isMedia ? 'p-1.5' : 'px-3 py-2'} shadow-sm text-[14.5px] relative ${isMe ? 'bubble-out-plush rounded-tr-sm' : 'bubble-in-plush rounded-tl-sm'}`;
 
-    const senderTag = (!isMe && (roomMode === 'group' || msg.senderName === 'Zap AI' || msg.senderName?.startsWith('Drop (')))
+    const currentSenderKey = isMe ? '__ME__' : (msg.senderName || 'Member');
+    const isSameAsPrev = (currentSenderKey === lastRenderedSenderKey);
+    lastRenderedSenderKey = currentSenderKey;
+    if (isSameAsPrev) wrapper.classList.replace('p-0.5', 'py-[1px]');
+    const senderTag = (!isMe && !isSameAsPrev && (roomMode === 'group' || msg.senderName === 'Zap AI' || msg.senderName?.startsWith('Drop (')))
         ? `<div class="text-[10.5px] font-bold text-emerald-300 mb-0.5 px-1">${escapeHTML(msg.senderName || 'Member')}</div>` : '';
     const replyHTML = msg.replyTo ? `<div class="mb-1.5 px-2.5 py-1 rounded-lg bg-black/20 border-l-2 border-emerald-400 text-xs"><div class="font-bold text-emerald-300 text-[10.5px]">${escapeHTML(msg.replyTo.senderName)}</div><div class="text-slate-200/90 truncate">${escapeHTML(msg.replyTo.preview)}</div></div>` : '';
     const tickClass = msg.delivered ? 'fa-solid fa-check-double text-emerald-300 text-[10px]' : 'fa-solid fa-check text-slate-400 text-[10px]';
@@ -1108,12 +1125,20 @@ async function handleAIPromptIfTriggered(rawText) {
         sender: 'peer',
         senderName: 'Zap AI',
         type: 'text',
-        text: 'Thinking...',
+        text: 'Thinking... 0s',
         timestamp: Date.now(),
         size: 20
     };
     messageMap.set(thinkingId, thinkingMsg);
     renderMessage(thinkingMsg, true);
+    const thinkP = document.querySelector(`#msg-${thinkingId} p`);
+    if (thinkP) thinkP.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin text-emerald-400 mr-1.5"></i>Zap AI is thinking... <span id="ai-sec-${thinkingId}">0s</span>`;
+    let aiSecs = 0;
+    const aiTimer = setInterval(() => {
+        aiSecs++;
+        const secEl = document.getElementById(`ai-sec-${thinkingId}`);
+        if (secEl) secEl.innerText = `${aiSecs}s`;
+    }, 1000);
 
     try {
         const res = await fetch('/api/ai', {
@@ -1139,6 +1164,7 @@ async function handleAIPromptIfTriggered(rawText) {
             size: replyText.length * 2
         };
 
+        clearInterval(aiTimer);
         document.getElementById(`msg-${thinkingId}`)?.remove();
         messageMap.set(thinkingId, aiMsg);
         renderMessage(aiMsg, true);
@@ -1153,6 +1179,7 @@ async function handleAIPromptIfTriggered(rawText) {
             timestamp: aiMsg.timestamp
         });
     } catch (e) {
+        clearInterval(aiTimer);
         document.getElementById(`msg-${thinkingId}`)?.remove();
         showToast('AI request failed');
     }

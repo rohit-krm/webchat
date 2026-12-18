@@ -127,8 +127,9 @@
             <div class="flex items-center gap-1.5 shrink-0">
                 <button type="button" id="header-refresh-btn" onclick="manualRefreshConnection()" title="Refresh" class="plush-btn w-9 h-9 rounded-full flex items-center justify-center transition"><i id="header-refresh-icon" class="fa-solid fa-arrows-rotate text-sm"></i></button>
                 <div class="relative">
-                    <button type="button" onclick="toggleCallMenu()" title="Call" class="plush-btn w-9 h-9 rounded-full flex items-center justify-center transition"><i class="fa-solid fa-phone text-sm"></i></button>
+                    <button type="button" id="header-call-btn" onclick="toggleCallMenu()" title="Call" class="plush-btn w-9 h-9 rounded-full flex items-center justify-center transition"><i class="fa-solid fa-phone text-sm"></i></button>
                     <div id="call-menu" class="hidden absolute right-0 mt-2 w-40 bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl py-1 text-slate-100 z-30">
+                        <button type="button" id="menu-join-call-btn" onclick="joinActiveGroupCall()" class="hidden w-full text-left px-4 py-2.5 text-sm bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-300 font-bold flex items-center gap-2.5 border-b border-slate-700/60"><i class="fa-solid fa-phone-volume animate-pulse"></i> Join Call</button>
                         <button type="button" onclick="startOutgoingCall('video')" class="w-full text-left px-4 py-2.5 text-sm hover:bg-white/10 flex items-center gap-2.5"><i class="fa-solid fa-video text-emerald-400"></i> Video Call</button>
                         <button type="button" onclick="startOutgoingCall('audio')" class="w-full text-left px-4 py-2.5 text-sm hover:bg-white/10 flex items-center gap-2.5 border-t border-slate-700/60"><i class="fa-solid fa-phone text-emerald-400"></i> Audio Call</button>
                     </div>
@@ -189,6 +190,21 @@
             <div id="transfer-bar" class="hidden bg-slate-950 text-white px-4 py-1.5 border-b border-slate-800">
                 <div class="flex justify-between text-xs mb-1"><span id="transfer-filename" class="truncate max-w-[210px] text-emerald-300">Sending...</span><span id="transfer-percent" class="font-bold text-amber-300">0%</span></div>
                 <div class="w-full bg-slate-800 rounded-full h-1.5 overflow-hidden"><div id="transfer-progress" class="bg-emerald-500 h-1.5 rounded-full transition-all" style="width:0%"></div></div>
+            </div>
+            <!-- @ Mention Suggestion Popup -->
+            <div id="mention-popup" class="hidden mx-2 mb-1.5 bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl overflow-hidden text-white">
+                <button type="button" onclick="selectMentionAI()" class="w-full px-3.5 py-2.5 flex items-center gap-2.5 hover:bg-emerald-500/20 text-left transition">
+                    <span class="w-7 h-7 rounded-full bg-emerald-500/20 text-emerald-300 flex items-center justify-center text-xs"><i class="fa-solid fa-sparkles"></i></span>
+                    <div>
+                        <div class="text-xs font-bold text-emerald-300">@ai</div>
+                        <div class="text-[10px] text-slate-400">Ask Zap AI anything in this chat</div>
+                    </div>
+                </button>
+            </div>
+            <!-- Active Group Call Banner -->
+            <div id="active-call-banner" class="hidden bg-emerald-600/95 text-white px-3.5 py-2 flex items-center justify-between text-xs font-semibold">
+                <span class="flex items-center gap-2"><i class="fa-solid fa-video animate-pulse"></i> <span id="active-call-banner-text">Active call in room</span></span>
+                <button type="button" onclick="joinActiveGroupCall()" class="bg-white text-emerald-900 px-3 py-1 rounded-full font-bold text-[11px] shadow active:scale-95">Join Call</button>
             </div>
             <footer class="px-2 py-2 flex items-end gap-1.5">
                 <input type="file" id="camera-input" accept="image/*" capture="environment" class="hidden" onchange="handleFileSelect(event)">
@@ -408,9 +424,9 @@
 
 <div id="toast" class="hidden fixed top-16 left-1/2 -translate-x-1/2 bg-slate-900/95 text-white text-xs font-medium px-4 py-2 rounded-full shadow-xl border border-slate-700 z-[80]"></div>
 
-<script src="/storage.js?v=25"></script>
-<script src="/webrtc.js?v=25"></script>
-<script src="/media.js?v=25"></script>
-<script src="/app.js?v=25"></script>
+<script src="/storage.js?v=26"></script>
+<script src="/webrtc.js?v=26"></script>
+<script src="/media.js?v=26"></script>
+<script src="/app.js?v=26"></script>
 </body>
 </html>

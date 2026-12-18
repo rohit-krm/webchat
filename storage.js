@@ -86,6 +86,7 @@ async function loadMessagesFromDB(targetPeerId) {
 
     const container = document.getElementById('messages-container');
     if (container) container.innerHTML = '';
+    if (typeof lastRenderedSenderKey !== 'undefined') lastRenderedSenderKey = '';
     messageMap.clear();
     filtered.forEach(msg => {
         messageMap.set(msg.id, msg);

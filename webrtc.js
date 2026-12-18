@@ -431,6 +431,16 @@ function attachPeerConnection(activeConn, basePeerId) {
         if (data.type === 'rtc-call-ice') { handleIncomingDataChannelCallIce(data); return; }
         if (data.type === 'call-reject') { showToast("Call declined"); endActiveCall(false); return; }
         if (data.type === 'call-end') { showToast("Call ended"); endActiveCall(false); return; }
+        if (data.type === 'group-call-active') {
+            setGroupCallBlinkUI(true, data.callType || 'video', data.callerName || 'Someone');
+            if (roomMode === 'group') broadcastPacket(data, basePeerId);
+            return;
+        }
+        if (data.type === 'group-call-ended') {
+            setGroupCallBlinkUI(false);
+            if (roomMode === 'group') broadcastPacket(data, basePeerId);
+            return;
+        }
 
         if (data.type === 'text') {
             if (messageMap.has(data.id)) {
@@ -460,6 +470,7 @@ function attachPeerConnection(activeConn, basePeerId) {
             incomingTransfers.set(basePeerId, { meta: data, chunks: [], received: 0 });
             const label = data.albumTotal > 1 ? `Photo ${data.albumIndex + 1}/${data.albumTotal}` : data.name;
             showTransferProgress(label, 0);
+            if (roomMode === 'group') broadcastPacket(data, basePeerId);
             return;
         }
 
@@ -471,10 +482,12 @@ function attachPeerConnection(activeConn, basePeerId) {
             const pct = Math.min(100, Math.round((tr.received / tr.meta.fileSize) * 100));
             const label = tr.meta.albumTotal > 1 ? `Photo ${tr.meta.albumIndex + 1}/${tr.meta.albumTotal}` : tr.meta.name;
             showTransferProgress(label, pct);
+            if (roomMode === 'group') broadcastPacket(data, basePeerId);
             return;
         }
 
         if (data.type === 'file-end') {
+            if (roomMode === 'group') broadcastPacket(data, basePeerId);
             const tr = incomingTransfers.get(basePeerId);
             if (!tr) return;
             incomingTransfers.delete(basePeerId);
@@ -957,6 +970,7 @@ async function startOutgoingCall(callType) {
         const offer = await callPeerConnection.createOffer();
         await callPeerConnection.setLocalDescription(offer);
         callSignalConn.send({ type: 'rtc-call-offer', callType, sdp: { type: offer.type, sdp: offer.sdp } });
+        broadcastPacket({ type: 'group-call-active', callType, callerName: myDeviceName });
     } catch (e) {
         showToast("Allow camera/mic permission");
         endActiveCall(false);
@@ -1022,7 +1036,11 @@ function rejectIncomingCall() {
 
 function endActiveCall(notifyPeer = true) {
     stopRingtone(); stopCallTimer(); pendingOfferPayload = null; pendingRemoteIceQueue = [];
-    if (notifyPeer && callSignalConn?.open) try { callSignalConn.send({ type: 'call-end' }); } catch (e) {}
+    if (notifyPeer) {
+        if (callSignalConn?.open) try { callSignalConn.send({ type: 'call-end' }); } catch (e) {}
+        broadcastPacket({ type: 'group-call-ended' });
+    }
+    setGroupCallBlinkUI(false);
     if (callPeerConnection) { try { callPeerConnection.close(); } catch (e) {} callPeerConnection = null; }
     if (localMediaStream) { localMediaStream.getTracks().forEach(t => t.stop()); localMediaStream = null; }
     const l = document.getElementById('local-video'), r = document.getElementById('remote-video');
@@ -1071,5 +1089,31 @@ function updateCallControlIcons() {
         camIcon.className = isCamOff ? 'fa-solid fa-video-slash text-rose-400' : 'fa-solid fa-video';
         camBtn.classList.toggle('bg-white', isCamOff);
         camBtn.classList.toggle('bg-white/15', !isCamOff);
+    }
+}
+
+let liveGroupCallType = 'video';
+function setGroupCallBlinkUI(isActive, callType = 'video', callerName = 'Someone') {
+    liveGroupCallType = callType;
+    const btn = document.getElementById('header-call-btn');
+    const banner = document.getElementById('active-call-banner');
+    const bannerTxt = document.getElementById('active-call-banner-text');
+    const menuJoin = document.getElementById('menu-join-call-btn');
+    if (btn) {
+        btn.classList.toggle('bg-emerald-500', isActive);
+        btn.classList.toggle('text-white', isActive);
+        btn.classList.toggle('animate-pulse', isActive);
+    }
+    if (banner) banner.classList.toggle('hidden', !isActive || !!callPeerConnection);
+    if (bannerTxt) bannerTxt.innerText = `${callerName} started a ${callType} call`;
+    if (menuJoin) menuJoin.classList.toggle('hidden', !isActive || !!callPeerConnection);
+}
+
+function joinActiveGroupCall() {
+    document.getElementById('call-menu')?.classList.add('hidden');
+    if (pendingOfferPayload) {
+        acceptIncomingCall();
+    } else {
+        startOutgoingCall(liveGroupCallType || 'video');
     }
 }
