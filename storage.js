@@ -54,6 +54,9 @@ async function cleanupOldMessages() {
 }
 
 async function saveMessageToDB(msgObj) {
+    if (!msgObj.chatId) {
+        msgObj.chatId = getActivePartnerId();
+    }
     const totalSize = msgObj.size || msgObj.fileSize || 0;
     if ((msgObj.type === 'file' || msgObj.type === 'album') && totalSize > MAX_CACHE_MEDIA_SIZE) return;
     if (!db) return;
@@ -69,27 +72,39 @@ async function deleteMessageFromDB(id) {
     tx.oncomplete = () => cleanupOldMessages();
 }
 
-async function loadMessagesFromDB() {
+function getActivePartnerId() {
+    return (localStorage.getItem('zap_partner_id') || '').replace(/-r[a-z0-9]+$/, '');
+}
+
+async function loadMessagesFromDB(targetPeerId) {
     if (!db) return;
+    const activePeer = (targetPeerId || getActivePartnerId() || '').replace(/-r[a-z0-9]+$/, '');
     const tx = db.transaction("messages", "readonly");
     const all = await new Promise(res => { tx.objectStore("messages").getAll().onsuccess = e => res(e.target.result); });
-    all.sort((a, b) => a.timestamp - b.timestamp);
+
+    // Strictly show ONLY messages belonging to the currently active device (`chatId === activePeer`)
+    const filtered = activePeer
+        ? all.filter(m => m.chatId === activePeer)
+        : [];
+
+    filtered.sort((a, b) => a.timestamp - b.timestamp);
     const container = document.getElementById('messages-container');
     if (container) container.innerHTML = '';
     messageMap.clear();
-    all.forEach(msg => {
+    filtered.forEach(msg => {
         messageMap.set(msg.id, msg);
         renderMessage(msg, false);
     });
     if (container) container.scrollTop = container.scrollHeight;
 }
 
-async function getPendingOutgoingMessages() {
+async function getPendingOutgoingMessages(targetPeerId) {
     if (!db) return [];
+    const activePeer = (targetPeerId || getActivePartnerId() || '').replace(/-r[a-z0-9]+$/, '');
     const tx = db.transaction("messages", "readonly");
     const all = await new Promise(res => { tx.objectStore("messages").getAll().onsuccess = e => res(e.target.result); });
     return all
-        .filter(m => m.sender === 'me' && !m.delivered)
+        .filter(m => m.sender === 'me' && !m.delivered && (!activePeer || m.chatId === activePeer))
         .sort((a, b) => a.timestamp - b.timestamp);
 }
 

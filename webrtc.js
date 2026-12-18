@@ -99,6 +99,7 @@ function bootPeerNetwork(showQRIfUnpaired, useEphemeralAlias = false) {
         }
         if (qrDialogOpen && incomingBaseId !== savedPartner) {
             localStorage.setItem('zap_partner_id', incomingBaseId);
+            if (typeof loadMessagesFromDB === 'function') loadMessagesFromDB(incomingBaseId);
         }
         if (conn && conn !== incomingConn) {
             try { conn.close(); } catch (e) {}
@@ -244,8 +245,12 @@ function setupConnectionHandlers() {
 
         // Store permanent base partner ID (strip ephemeral suffix if any)
         const cleanPartnerId = (conn.peer || '').replace(/-r[a-z0-9]+$/, '');
+        const prevPartnerId = localStorage.getItem('zap_partner_id') || '';
         if (cleanPartnerId) {
             localStorage.setItem('zap_partner_id', cleanPartnerId);
+            if (cleanPartnerId !== prevPartnerId && typeof loadMessagesFromDB === 'function') {
+                await loadMessagesFromDB(cleanPartnerId);
+            }
         }
         localStorage.setItem('zap_paired', 'true');
 
@@ -367,6 +372,7 @@ function setupConnectionHandlers() {
             }
             const msgObj = {
                 id: data.id,
+                chatId: getActivePartnerId(),
                 sender: 'peer',
                 type: 'text',
                 text: data.text,
@@ -414,6 +420,7 @@ function setupConnectionHandlers() {
                 if (!incomingAlbums.has(meta.albumId)) {
                     incomingAlbums.set(meta.albumId, {
                         id: meta.albumId,
+                        chatId: getActivePartnerId(),
                         sender: 'peer',
                         type: 'album',
                         caption: meta.caption || '',
@@ -452,6 +459,7 @@ function setupConnectionHandlers() {
             }
             const msgObj = {
                 id: meta.id,
+                chatId: getActivePartnerId(),
                 sender: 'peer',
                 type: 'file',
                 fileName: meta.name,
@@ -512,6 +520,7 @@ async function sendFileBatch(files, captionText, replySnapshot) {
 
         const albumObj = {
             id: albumId,
+            chatId: getActivePartnerId(),
             sender: 'me',
             type: 'album',
             caption: captionText,
@@ -578,6 +587,7 @@ async function sendSingleFile(file, caption, replyTo) {
 
     const msgObj = {
         id: msgId,
+        chatId: getActivePartnerId(),
         sender: 'me',
         type: 'file',
         fileName: safeName,

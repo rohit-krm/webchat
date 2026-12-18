@@ -343,13 +343,14 @@
                 <!-- Input Controls -->
                 <footer class="px-2 py-2 flex items-end gap-1.5">
                     <input type="file" id="camera-input" accept="image/*" capture="environment" class="hidden" onchange="handleFileSelect(event)">
+                    <input type="file" id="gallery-input" accept="image/*,video/*" multiple class="hidden" onchange="handleFileSelect(event)">
                     <input type="file" id="file-input" multiple class="hidden" onchange="handleFileSelect(event)">
 
                     <button type="button" onclick="document.getElementById('file-input').click()" title="Attach Files (Max 1GB)" class="plush-btn w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition">
                         <i class="fa-solid fa-paperclip text-lg"></i>
                     </button>
 
-                    <button type="button" onclick="document.getElementById('camera-input').click()" title="Camera" class="plush-btn w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition">
+                    <button type="button" onclick="openCameraOrGallery()" title="Gallery / Camera" class="plush-btn w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition">
                         <i class="fa-solid fa-camera text-lg"></i>
                     </button>
 
@@ -551,6 +552,28 @@
         </div>
     </div>
 
+        <!-- WHATSAPP-STYLE GALLERY / CAMERA QUICK PICKER SHEET -->
+    <div id="media-picker-sheet" class="hidden fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-end justify-center p-4" onclick="if(event.target===this) closeCameraOrGallery()">
+        <div class="bg-slate-900 border border-indigo-300/30 rounded-3xl p-5 w-full max-w-sm shadow-2xl space-y-4 text-white mb-2">
+            <div class="flex items-center justify-between">
+                <span class="font-bold text-sm text-indigo-100">Share Photo / Video</span>
+                <button type="button" onclick="closeCameraOrGallery()" class="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center">
+                    <i class="fa-solid fa-xmark text-sm"></i>
+                </button>
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+                <button type="button" onclick="pickFromGallery()" class="py-4 rounded-2xl bg-indigo-600/30 hover:bg-indigo-600/50 border border-indigo-400/40 flex flex-col items-center gap-2 transition active:scale-95">
+                    <i class="fa-solid fa-images text-2xl text-sky-300"></i>
+                    <span class="text-xs font-semibold">Gallery</span>
+                </button>
+                <button type="button" onclick="pickFromCamera()" class="py-4 rounded-2xl bg-purple-600/30 hover:bg-purple-600/50 border border-purple-400/40 flex flex-col items-center gap-2 transition active:scale-95">
+                    <i class="fa-solid fa-camera text-2xl text-purple-300"></i>
+                    <span class="text-xs font-semibold">Camera</span>
+                </button>
+            </div>
+        </div>
+    </div>
+
     <!-- QR CODE DIALOG -->
     <div id="qr-dialog" onclick="if(event.target===this) closeQRModal()">
         <div class="bg-white rounded-3xl p-6 max-w-xs w-full text-center shadow-2xl space-y-4">
@@ -562,9 +585,9 @@
         </div>
     </div>
 
-    <script src="storage.js?v=18"></script>
-    <script src="webrtc.js?v=18"></script>
-    <script src="media.js?v=18"></script>
-    <script src="app.js?v=18"></script>
+    <script src="storage.js?v=19"></script>
+    <script src="webrtc.js?v=19"></script>
+    <script src="media.js?v=19"></script>
+    <script src="app.js?v=19"></script>
 </body>
 </html>

@@ -436,6 +436,7 @@ async function sendText() {
 
     const msgObj = {
         id: Date.now() + '-' + Math.random().toString(36).substr(2, 5),
+        chatId: getActivePartnerId(),
         sender: 'me',
         type: 'text',
         text: text,
@@ -967,15 +968,20 @@ function hideTransferProgress() {
     setTimeout(() => document.getElementById('transfer-bar').classList.add('hidden'), 600);
 }
 
-function clearChatOnly() {
+async function clearChatOnly() {
     document.getElementById('dropdown-menu').classList.add('hidden');
-    if (!confirm("Clear all messages?")) return;
+    if (!confirm("Clear this device's chat?")) return;
+    const activePeer = getActivePartnerId();
     messageMap.clear();
     document.getElementById('messages-container').innerHTML = '';
     if (db) {
         const tx = db.transaction("messages", "readwrite");
-        tx.objectStore("messages").clear();
-        tx.oncomplete = () => updateStorageUI(0);
+        const store = tx.objectStore("messages");
+        const all = await new Promise(res => { store.getAll().onsuccess = e => res(e.target.result); });
+        all.forEach(m => {
+            if (!activePeer || m.chatId === activePeer) store.delete(m.id);
+        });
+        tx.oncomplete = () => cleanupOldMessages();
     }
 }
 
@@ -1170,13 +1176,22 @@ function closeHistoryModal() {
     document.getElementById('history-modal').classList.add('hidden');
 }
 
-function switchToHistoryDevice(peerId, name) {
+async function switchToHistoryDevice(peerId, name) {
     localStorage.setItem('zap_partner_id', peerId);
     localStorage.setItem('zap_peer_name', name);
     localStorage.setItem('zap_paired', 'true');
+    const histEntry = getConnectionHistory().find(i => i.peerId === peerId);
+    if (histEntry && histEntry.avatar) {
+        localStorage.setItem('zap_peer_dp', histEntry.avatar);
+        if (typeof updatePeerAvatarUI === 'function') updatePeerAvatarUI(histEntry.avatar);
+    } else {
+        localStorage.removeItem('zap_peer_dp');
+        if (typeof updatePeerAvatarUI === 'function') updatePeerAvatarUI('');
+    }
     document.getElementById('peer-name-display').innerText = name;
     closeHistoryModal();
-    showToast(`Connecting to ${name}...`);
+    await loadMessagesFromDB(peerId);
+    showToast(`Switched to ${name}`);
     bootPeerNetwork(false);
 }
 
@@ -1238,4 +1253,25 @@ function togglePinDevice(peerId) {
         showToast("Pinned as homepage chat");
     }
     openHistoryModal();
+}
+
+function openCameraOrGallery() {
+    // Shows quick WhatsApp-style Gallery + Camera choice right above the input bar
+    const sheet = document.getElementById('media-picker-sheet');
+    if (sheet) sheet.classList.remove('hidden');
+}
+
+function closeCameraOrGallery() {
+    const sheet = document.getElementById('media-picker-sheet');
+    if (sheet) sheet.classList.add('hidden');
+}
+
+function pickFromGallery() {
+    closeCameraOrGallery();
+    document.getElementById('gallery-input')?.click();
+}
+
+function pickFromCamera() {
+    closeCameraOrGallery();
+    document.getElementById('camera-input')?.click();
 }
