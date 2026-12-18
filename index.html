@@ -111,6 +111,29 @@
         .plush-avatar {
             box-shadow: 0 0 0 2.5px rgba(255,255,255,0.9), 0 0 16px rgba(167,139,250,0.75);
         }
+        .square-media-box {
+            width: 170px !important; height: 170px !important;
+            max-width: 170px !important; max-height: 170px !important;
+            border-radius: 14px; overflow: hidden; position: relative;
+            background: #0f172a; cursor: pointer;
+        }
+        .square-media-box img, .square-media-box video {
+            width: 170px !important; height: 170px !important;
+            object-fit: cover !important; object-position: center 15%; display: block;
+        }
+        .album-grid {
+            width: 196px !important; height: 196px !important;
+            display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr;
+            gap: 2.5px; border-radius: 14px; overflow: hidden; background: #0f172a; cursor: pointer;
+        }
+        .album-grid.count-2 { grid-template-rows: 1fr; }
+        .album-cell { position: relative; width: 100%; height: 100%; overflow: hidden; background: #1e293b; }
+        .album-cell.span-row { grid-row: span 2; }
+        .album-cell img { width: 100%; height: 100%; object-fit: cover; object-position: center 15%; display: block; }
+        .chat-link {
+            color: #4f46e5; text-decoration: underline; word-break: break-all; font-weight: 500;
+        }
+        .chat-link:hover { color: #3730a3; }
         #qrcode-container {
             width: 228px; height: 228px; margin: 0 auto;
             display: flex; align-items: center; justify-content: center;
@@ -221,7 +244,10 @@
                                 <i class="fa-solid fa-user-pen text-indigo-600"></i> My Profile & DP
                             </button>
                             <button type="button" onclick="openHistoryModal()" class="w-full text-left px-4 py-2.5 text-sm hover:bg-indigo-50 font-medium flex items-center gap-2.5 text-slate-700">
-                                <i class="fa-solid fa-clock-rotate-left text-purple-600"></i> Connection History
+                                <i class="fa-solid fa-comments text-purple-600"></i> Chats &amp; Pinned
+                            </button>
+                            <button type="button" onclick="startNewConnection()" class="w-full text-left px-4 py-2.5 text-sm hover:bg-indigo-50 font-medium flex items-center gap-2.5 text-emerald-700">
+                                <i class="fa-solid fa-user-plus text-emerald-600"></i> New Connection
                             </button>
                             <button type="button" id="menu-install-btn" onclick="installPWA()" class="hidden w-full text-left px-4 py-2.5 text-sm text-emerald-700 hover:bg-emerald-50 font-medium flex items-center gap-2.5">
                                 <i class="fa-solid fa-mobile-screen-button"></i> Install App
@@ -487,6 +513,7 @@
     <div id="profile-modal" class="hidden fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-4" onclick="if(event.target===this) closeProfileModal()">
         <div class="bg-slate-900 border border-indigo-300/30 rounded-3xl p-6 max-w-xs w-full text-center shadow-2xl space-y-4 text-white">
             <h3 class="font-bold text-lg text-indigo-100">My Profile</h3>
+            <p class="text-[11px] text-indigo-200/70 -mt-2">Saved locally &amp; synced to partner</p>
             <div class="relative w-24 h-24 mx-auto">
                 <div class="plush-avatar w-24 h-24 rounded-full overflow-hidden bg-slate-800 flex items-center justify-center text-3xl text-amber-300">
                     <img id="my-profile-dp-preview" src="" alt="" class="hidden w-full h-full object-cover">
@@ -514,7 +541,7 @@
         <div class="bg-slate-900 border border-indigo-300/30 rounded-3xl p-5 max-w-sm w-full shadow-2xl space-y-3 text-white max-h-[80vh] flex flex-col">
             <div class="flex items-center justify-between">
                 <h3 class="font-bold text-base text-indigo-100 flex items-center gap-2">
-                    <i class="fa-solid fa-clock-rotate-left text-purple-300"></i> Connection History
+                    <i class="fa-solid fa-comments text-purple-300"></i> Chats &amp; Pinned
                 </h3>
                 <button type="button" onclick="closeHistoryModal()" class="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center">
                     <i class="fa-solid fa-xmark text-sm"></i>
@@ -535,9 +562,9 @@
         </div>
     </div>
 
-    <script src="storage.js?v=17"></script>
-    <script src="webrtc.js?v=17"></script>
-    <script src="media.js?v=17"></script>
-    <script src="app.js?v=17"></script>
+    <script src="storage.js?v=18"></script>
+    <script src="webrtc.js?v=18"></script>
+    <script src="media.js?v=18"></script>
+    <script src="app.js?v=18"></script>
 </body>
 </html>

@@ -360,9 +360,21 @@ window.addEventListener('DOMContentLoaded', async () => {
     const isPaired = localStorage.getItem('zap_paired');
     const savedPeerName = localStorage.getItem('zap_peer_name');
 
-    if (isPaired === 'true') {
+    const pinnedId = getPinnedPeerId();
+    if (pinnedId) {
+        const pinnedEntry = getConnectionHistory().find(i => i.peerId === pinnedId);
+        if (pinnedEntry) {
+            localStorage.setItem('zap_partner_id', pinnedEntry.peerId);
+            localStorage.setItem('zap_peer_name', pinnedEntry.name);
+            localStorage.setItem('zap_paired', 'true');
+            if (pinnedEntry.avatar) localStorage.setItem('zap_peer_dp', pinnedEntry.avatar);
+        }
+    }
+
+    if (localStorage.getItem('zap_paired') === 'true') {
         showChatScreen();
-        if (savedPeerName) document.getElementById('peer-name-display').innerText = savedPeerName;
+        const curName = localStorage.getItem('zap_peer_name');
+        if (curName) document.getElementById('peer-name-display').innerText = curName;
         const savedPeerDP = localStorage.getItem('zap_peer_dp') || '';
         if (typeof updatePeerAvatarUI === 'function') updatePeerAvatarUI(savedPeerDP);
         await loadMessagesFromDB();
@@ -782,8 +794,11 @@ function renderMessage(msg, animateAndScroll) {
     if (msg.type === 'text') {
         bubble.innerHTML = `
             ${replyHTML}
-            <p class="whitespace-pre-wrap break-words leading-snug">${escapeHTML(msg.text)}</p>
-            <div class="text-[10px] text-slate-500 text-right mt-1 flex items-center justify-end gap-1">
+            <p class="whitespace-pre-wrap break-words leading-snug">${linkifyHTML(msg.text)}</p>
+            <div class="text-[10px] text-slate-500 text-right mt-1 flex items-center justify-end gap-1.5">
+                <button type="button" onclick="quickCopyText('${msg.id}', event)" title="Quick Copy" class="text-slate-400 hover:text-indigo-700 active:scale-90 transition px-0.5">
+                    <i class="fa-regular fa-copy text-[10px]"></i>
+                </button>
                 <span>${timeStr}</span>
                 ${isMe ? `<i id="tick-${msg.id}" class="${tickClass}"></i>` : ''}
             </div>
@@ -812,7 +827,7 @@ function renderMessage(msg, animateAndScroll) {
             `;
         }
 
-        const captionHTML = msg.caption ? `<p class="whitespace-pre-wrap break-words leading-snug px-1.5 pt-1.5 text-[14px]">${escapeHTML(msg.caption)}</p>` : '';
+        const captionHTML = msg.caption ? `<p class="whitespace-pre-wrap break-words leading-snug px-1.5 pt-1.5 text-[14px]">${linkifyHTML(msg.caption)}</p>` : '';
 
         bubble.innerHTML = `
             ${replyHTML}
@@ -837,7 +852,7 @@ function renderMessage(msg, animateAndScroll) {
         const sizeStr = formatSize(msg.fileSize);
         const isImg = msg.mimeType && msg.mimeType.startsWith('image/');
         const isVid = msg.mimeType && msg.mimeType.startsWith('video/');
-        const captionHTML = msg.caption ? `<p class="whitespace-pre-wrap break-words leading-snug px-1.5 pt-1.5 text-[14px]">${escapeHTML(msg.caption)}</p>` : '';
+        const captionHTML = msg.caption ? `<p class="whitespace-pre-wrap break-words leading-snug px-1.5 pt-1.5 text-[14px]">${linkifyHTML(msg.caption)}</p>` : '';
 
         if (isImg || isVid) {
             const mediaInner = isImg
@@ -1062,21 +1077,25 @@ function saveMyProfile() {
     const newName = (document.getElementById('my-profile-name-input').value || '').trim();
     if (newName) {
         myDeviceName = newName;
-        localStorage.setItem('zap_device_name', myDeviceName);
+        try { localStorage.setItem('zap_device_name', myDeviceName); } catch (e) {}
         const labelEl = document.getElementById('my-device-label');
         if (labelEl) labelEl.innerText = myDeviceName;
     }
-    myAvatarData = tempDraftDP;
-    if (myAvatarData) localStorage.setItem('zap_my_dp', myAvatarData);
-    else localStorage.removeItem('zap_my_dp');
+    myAvatarData = tempDraftDP || '';
+    try {
+        if (myAvatarData) localStorage.setItem('zap_my_dp', myAvatarData);
+        else localStorage.removeItem('zap_my_dp');
+    } catch (e) {
+        showToast("DP too large, try a smaller photo");
+        return;
+    }
 
     closeProfileModal();
-    showToast("Profile updated");
+    showToast(`Saved as ${myDeviceName}`);
 
-    // Immediately broadcast updated Name & DP to connected partner
     if (conn && conn.open) {
         try {
-            conn.send({ type: 'profile-update', deviceName: myDeviceName, avatar: myAvatarData });
+            conn.send({ type: 'profile-update', peerId: myPeerId, deviceName: myDeviceName, avatar: myAvatarData });
         } catch (e) {}
     }
 }
@@ -1132,7 +1151,10 @@ function openHistoryModal() {
                     </div>
                 </div>
                 <div class="flex items-center gap-1 shrink-0">
-                    ${!isActive ? `<button type="button" onclick="switchToHistoryDevice('${item.peerId}', '${escapeHTML(item.name)}')" class="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-[11px] font-semibold">Connect</button>` : ''}
+                    <button type="button" onclick="togglePinDevice('${item.peerId}')" title="Pin to Homepage" class="w-7 h-7 rounded-lg ${getPinnedPeerId() === item.peerId ? 'bg-amber-400 text-slate-950' : 'bg-white/10 text-slate-300 hover:bg-white/20'} flex items-center justify-center text-xs">
+                        <i class="fa-solid fa-thumbtack"></i>
+                    </button>
+                    ${!isActive ? `<button type="button" onclick="switchToHistoryDevice('${item.peerId}', '${escapeHTML(item.name)}')" class="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-[11px] font-semibold">Open</button>` : ''}
                     <button type="button" onclick="removeHistoryDevice('${item.peerId}')" class="w-7 h-7 rounded-lg bg-red-500/20 hover:bg-red-500/40 text-red-300 flex items-center justify-center text-xs">
                         <i class="fa-solid fa-trash"></i>
                     </button>
@@ -1161,5 +1183,59 @@ function switchToHistoryDevice(peerId, name) {
 function removeHistoryDevice(peerId) {
     const updated = getConnectionHistory().filter(i => i.peerId !== peerId);
     localStorage.setItem('zap_conn_history', JSON.stringify(updated));
+    openHistoryModal();
+}
+
+/**
+ * CLICKABLE LINKS, QUICK COPY, NEW CONNECTION & PINNED HOMEPAGE CHAT
+ */
+function linkifyHTML(rawText) {
+    const escaped = escapeHTML(rawText);
+    const urlRegex = /((https?:\/\/|www\.)[^\s<]+)/gi;
+    return escaped.replace(urlRegex, (match) => {
+        const href = match.toLowerCase().startsWith('http') ? match : 'https://' + match;
+        return `<a href="${href}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()" class="chat-link">${match}</a>`;
+    });
+}
+
+async function quickCopyText(msgId, event) {
+    if (event) event.stopPropagation();
+    const msg = messageMap.get(msgId);
+    if (!msg) return;
+    const text = msg.type === 'text' ? msg.text : (msg.caption || '');
+    if (!text) return;
+    try {
+        await navigator.clipboard.writeText(text);
+        showToast("Copied!");
+    } catch (e) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+        showToast("Copied!");
+    }
+}
+
+function startNewConnection() {
+    document.getElementById('dropdown-menu')?.classList.add('hidden');
+    document.getElementById('chat-screen').style.display = 'none';
+    document.getElementById('home-screen').style.display = 'flex';
+}
+
+function getPinnedPeerId() {
+    return localStorage.getItem('zap_pinned_peer_id') || '';
+}
+
+function togglePinDevice(peerId) {
+    const current = getPinnedPeerId();
+    if (current === peerId) {
+        localStorage.removeItem('zap_pinned_peer_id');
+        showToast("Chat unpinned");
+    } else {
+        localStorage.setItem('zap_pinned_peer_id', peerId);
+        showToast("Pinned as homepage chat");
+    }
     openHistoryModal();
 }
