@@ -363,6 +363,8 @@ window.addEventListener('DOMContentLoaded', async () => {
     if (isPaired === 'true') {
         showChatScreen();
         if (savedPeerName) document.getElementById('peer-name-display').innerText = savedPeerName;
+        const savedPeerDP = localStorage.getItem('zap_peer_dp') || '';
+        if (typeof updatePeerAvatarUI === 'function') updatePeerAvatarUI(savedPeerDP);
         await loadMessagesFromDB();
         bootPeerNetwork(false);
     }
@@ -976,4 +978,188 @@ function unpairDevice() {
 
 function escapeHTML(str) {
     return String(str).replace(/[&<>'"]/g, tag => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[tag]));
+}
+
+/**
+ * MY PROFILE (Custom Name & Local DP synced to peer) + CONNECTION HISTORY
+ */
+let myAvatarData = localStorage.getItem('zap_my_dp') || '';
+let tempDraftDP = '';
+
+function updatePeerAvatarUI(dpData) {
+    const img = document.getElementById('peer-avatar-img');
+    const icon = document.getElementById('peer-avatar-icon');
+    if (!img || !icon) return;
+    if (dpData) {
+        img.src = dpData;
+        img.classList.remove('hidden');
+        icon.classList.add('hidden');
+    } else {
+        img.src = '';
+        img.classList.add('hidden');
+        icon.classList.remove('hidden');
+    }
+}
+
+function openProfileModal() {
+    document.getElementById('dropdown-menu')?.classList.add('hidden');
+    tempDraftDP = myAvatarData;
+    document.getElementById('my-profile-name-input').value = myDeviceName;
+    renderDraftDPPreview();
+    document.getElementById('profile-modal').classList.remove('hidden');
+}
+
+function closeProfileModal() {
+    document.getElementById('profile-modal').classList.add('hidden');
+}
+
+function renderDraftDPPreview() {
+    const img = document.getElementById('my-profile-dp-preview');
+    const icon = document.getElementById('my-profile-dp-icon');
+    if (tempDraftDP) {
+        img.src = tempDraftDP;
+        img.classList.remove('hidden');
+        icon.classList.add('hidden');
+    } else {
+        img.src = '';
+        img.classList.add('hidden');
+        icon.classList.remove('hidden');
+    }
+}
+
+function handleMyDPSelect(event) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (e) => {
+        const image = new Image();
+        image.onload = () => {
+            // Compress to crisp 160x160 JPEG so it stores cleanly in localStorage & transfers fast over P2P
+            const canvas = document.createElement('canvas');
+            const size = 160;
+            canvas.width = size;
+            canvas.height = size;
+            const ctx = canvas.getContext('2d');
+            const minSide = Math.min(image.width, image.height);
+            const sx = (image.width - minSide) / 2;
+            const sy = (image.height - minSide) / 2;
+            ctx.drawImage(image, sx, sy, minSide, minSide, 0, 0, size, size);
+            tempDraftDP = canvas.toDataURL('image/jpeg', 0.78);
+            renderDraftDPPreview();
+        };
+        image.src = e.target.result;
+    };
+    reader.readAsDataURL(file);
+}
+
+function removeMyDP() {
+    tempDraftDP = '';
+    renderDraftDPPreview();
+}
+
+function saveMyProfile() {
+    const newName = (document.getElementById('my-profile-name-input').value || '').trim();
+    if (newName) {
+        myDeviceName = newName;
+        localStorage.setItem('zap_device_name', myDeviceName);
+        const labelEl = document.getElementById('my-device-label');
+        if (labelEl) labelEl.innerText = myDeviceName;
+    }
+    myAvatarData = tempDraftDP;
+    if (myAvatarData) localStorage.setItem('zap_my_dp', myAvatarData);
+    else localStorage.removeItem('zap_my_dp');
+
+    closeProfileModal();
+    showToast("Profile updated");
+
+    // Immediately broadcast updated Name & DP to connected partner
+    if (conn && conn.open) {
+        try {
+            conn.send({ type: 'profile-update', deviceName: myDeviceName, avatar: myAvatarData });
+        } catch (e) {}
+    }
+}
+
+function getConnectionHistory() {
+    try {
+        return JSON.parse(localStorage.getItem('zap_conn_history') || '[]');
+    } catch (e) {
+        return [];
+    }
+}
+
+function recordConnectionHistory(peerId, name, avatar) {
+    if (!peerId) return;
+    const cleanId = peerId.replace(/-r[a-z0-9]+$/, '');
+    let list = getConnectionHistory().filter(item => item.peerId !== cleanId);
+    list.unshift({
+        peerId: cleanId,
+        name: name || 'Device',
+        avatar: avatar || '',
+        lastSeen: Date.now()
+    });
+    if (list.length > 20) list = list.slice(0, 20);
+    localStorage.setItem('zap_conn_history', JSON.stringify(list));
+}
+
+function openHistoryModal() {
+    document.getElementById('dropdown-menu')?.classList.add('hidden');
+    const container = document.getElementById('history-list');
+    const list = getConnectionHistory();
+    const activePartner = localStorage.getItem('zap_partner_id') || '';
+
+    if (list.length === 0) {
+        container.innerHTML = '<p class="text-center text-xs text-slate-400 py-8">No devices connected yet.</p>';
+    } else {
+        container.innerHTML = '';
+        list.forEach(item => {
+            const isActive = item.peerId === activePartner;
+            const timeStr = new Date(item.lastSeen).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+            const row = document.createElement('div');
+            row.className = `flex items-center justify-between gap-2.5 p-2.5 rounded-2xl border ${isActive ? 'bg-indigo-500/20 border-indigo-400/50' : 'bg-white/5 border-white/10'}`;
+            row.innerHTML = `
+                <div class="flex items-center gap-2.5 min-w-0 flex-1">
+                    <div class="w-10 h-10 rounded-full overflow-hidden bg-slate-800 flex items-center justify-center text-amber-300 shrink-0 border border-white/20">
+                        ${item.avatar ? `<img src="${item.avatar}" class="w-full h-full object-cover">` : '<i class="fa-solid fa-mobile-screen text-sm"></i>'}
+                    </div>
+                    <div class="min-w-0">
+                        <div class="text-sm font-semibold truncate flex items-center gap-1.5">
+                            <span>${escapeHTML(item.name)}</span>
+                            ${isActive ? '<span class="text-[9px] bg-emerald-500 text-white px-1.5 py-0.5 rounded-full">Active</span>' : ''}
+                        </div>
+                        <div class="text-[10px] text-slate-400 truncate">${timeStr}</div>
+                    </div>
+                </div>
+                <div class="flex items-center gap-1 shrink-0">
+                    ${!isActive ? `<button type="button" onclick="switchToHistoryDevice('${item.peerId}', '${escapeHTML(item.name)}')" class="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-[11px] font-semibold">Connect</button>` : ''}
+                    <button type="button" onclick="removeHistoryDevice('${item.peerId}')" class="w-7 h-7 rounded-lg bg-red-500/20 hover:bg-red-500/40 text-red-300 flex items-center justify-center text-xs">
+                        <i class="fa-solid fa-trash"></i>
+                    </button>
+                </div>
+            `;
+            container.appendChild(row);
+        });
+    }
+    document.getElementById('history-modal').classList.remove('hidden');
+}
+
+function closeHistoryModal() {
+    document.getElementById('history-modal').classList.add('hidden');
+}
+
+function switchToHistoryDevice(peerId, name) {
+    localStorage.setItem('zap_partner_id', peerId);
+    localStorage.setItem('zap_peer_name', name);
+    localStorage.setItem('zap_paired', 'true');
+    document.getElementById('peer-name-display').innerText = name;
+    closeHistoryModal();
+    showToast(`Connecting to ${name}...`);
+    bootPeerNetwork(false);
+}
+
+function removeHistoryDevice(peerId) {
+    const updated = getConnectionHistory().filter(i => i.peerId !== peerId);
+    localStorage.setItem('zap_conn_history', JSON.stringify(updated));
+    openHistoryModal();
 }

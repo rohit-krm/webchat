@@ -249,7 +249,7 @@ function setupConnectionHandlers() {
         }
         localStorage.setItem('zap_paired', 'true');
 
-        conn.send({ type: 'handshake', deviceName: myDeviceName, peerId: myPeerId });
+        conn.send({ type: 'handshake', deviceName: myDeviceName, peerId: myPeerId, avatar: (typeof myAvatarData !== 'undefined' ? myAvatarData : '') });
         await flushPendingQueue();
     };
 
@@ -281,17 +281,27 @@ function setupConnectionHandlers() {
 
         if (data.type === 'pong') return;
 
-        if (data.type === 'handshake') {
-            localStorage.setItem('zap_peer_name', data.deviceName);
-            if (data.peerId) {
-                const cleanId = data.peerId.replace(/-r[a-z0-9]+$/, '');
-                localStorage.setItem('zap_partner_id', cleanId);
+        if (data.type === 'handshake' || data.type === 'profile-update') {
+            const cleanId = (data.peerId || conn.peer || '').replace(/-r[a-z0-9]+$/, '');
+            if (data.deviceName) {
+                localStorage.setItem('zap_peer_name', data.deviceName);
+                const peerEl = document.getElementById('peer-name-display');
+                if (peerEl) peerEl.innerText = data.deviceName;
             }
-            localStorage.setItem('zap_paired', 'true');
-            closeQRModal();
-            const peerEl = document.getElementById('peer-name-display');
-            if (peerEl) peerEl.innerText = data.deviceName;
-            await flushPendingQueue();
+            if (typeof data.avatar === 'string') {
+                if (data.avatar) localStorage.setItem('zap_peer_dp', data.avatar);
+                else localStorage.removeItem('zap_peer_dp');
+                if (typeof updatePeerAvatarUI === 'function') updatePeerAvatarUI(data.avatar);
+            }
+            if (cleanId && typeof recordConnectionHistory === 'function') {
+                recordConnectionHistory(cleanId, data.deviceName || 'Device', data.avatar || '');
+            }
+            if (data.type === 'handshake') {
+                if (cleanId) localStorage.setItem('zap_partner_id', cleanId);
+                localStorage.setItem('zap_paired', 'true');
+                closeQRModal();
+                await flushPendingQueue();
+            }
             return;
         }
 
