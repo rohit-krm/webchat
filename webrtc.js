@@ -91,9 +91,14 @@ function bootPeerNetwork(showQRIfUnpaired, useEphemeralAlias = false) {
         const savedPartner = localStorage.getItem('zap_partner_id');
         // Accept if unpaired (first QR scan) OR if incoming peer matches saved partner (including alias)
         const incomingBaseId = (incomingConn.peer || '').replace(/-r[a-z0-9]+$/, '');
-        if (savedPartner && incomingBaseId !== savedPartner) {
+        const qrDialogOpen = document.getElementById('qr-dialog')?.style.display === 'flex';
+        // If user explicitly opened QR modal to pair a new phone, accept the new phone immediately and update pairing!
+        if (savedPartner && incomingBaseId !== savedPartner && !qrDialogOpen) {
             incomingConn.close();
             return;
+        }
+        if (qrDialogOpen && incomingBaseId !== savedPartner) {
+            localStorage.setItem('zap_partner_id', incomingBaseId);
         }
         if (conn && conn !== incomingConn) {
             try { conn.close(); } catch (e) {}

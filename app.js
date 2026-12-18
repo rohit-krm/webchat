@@ -757,7 +757,7 @@ function renderMessage(msg, animateAndScroll) {
 
     const bubble = document.createElement('div');
     bubble.className = `bubble-card max-w-[85%] rounded-2xl ${isMediaCard ? 'p-1.5' : 'px-3 py-2'} shadow-sm text-[14.5px] relative transition-colors ${
-        isMe ? 'bg-[#d9fdd3] text-slate-800 rounded-tr-sm' : 'bg-white text-slate-800 rounded-tl-sm'
+        isMe ? 'bubble-out-plush rounded-tr-sm' : 'bubble-in-plush rounded-tl-sm'
     }`;
 
     let replyHTML = '';

@@ -45,10 +45,51 @@
             z-index: 55; align-items: center; justify-content: center; padding: 16px;
         }
         #qr-reader video { width: 100% !important; height: auto !important; border-radius: 16px; object-fit: cover; }
-        .chat-bg {
-            background-color: #efeae2;
-            background-image: radial-gradient(#cbc5bc 1px, transparent 1px);
-            background-size: 18px 18px;
+.chat-bg {
+            background-color: #0e0f1f;
+            background-image:
+                radial-gradient(circle at 18% 20%, rgba(96, 165, 250, 0.28) 0%, transparent 40%),
+                radial-gradient(circle at 82% 28%, rgba(167, 139, 250, 0.30) 0%, transparent 42%),
+                radial-gradient(circle at 25% 78%, rgba(129, 140, 248, 0.25) 0%, transparent 45%),
+                radial-gradient(circle at 80% 82%, rgba(56, 189, 248, 0.20) 0%, transparent 38%),
+                radial-gradient(rgba(255,255,255,0.06) 1px, transparent 1px);
+            background-size: 100% 100%, 100% 100%, 100% 100%, 100% 100%, 24px 24px;
+        }
+        .plush-header {
+            background: linear-gradient(135deg, rgba(20, 22, 48, 0.92), rgba(38, 30, 74, 0.92));
+            backdrop-filter: blur(14px);
+            border-bottom: 1px solid rgba(196, 181, 253, 0.22);
+            box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
+        }
+        .plush-btn {
+            background: linear-gradient(145deg, #f0f5ff, #c7d2fe);
+            color: #1e1b4b;
+            box-shadow: 0 0 12px rgba(167, 139, 250, 0.55), inset 0 2px 4px rgba(255,255,255,0.9);
+            border: 1.5px solid rgba(255, 255, 255, 0.85);
+        }
+        .plush-btn:active {
+            transform: scale(0.92);
+        }
+        .plush-dock {
+            background: linear-gradient(180deg, rgba(18, 20, 44, 0.92), rgba(14, 15, 31, 0.98));
+            border-top: 1px solid rgba(196, 181, 253, 0.20);
+        }
+        .plush-input-pill {
+            background: linear-gradient(145deg, #eef2ff, #ddd6fe);
+            border: 1.5px solid rgba(255, 255, 255, 0.85);
+            box-shadow: 0 0 16px rgba(139, 92, 246, 0.40), inset 0 2px 5px rgba(255,255,255,0.85);
+        }
+        .bubble-in-plush {
+            background: linear-gradient(145deg, #f0f7ff, #dbeafe) !important;
+            color: #1e1b4b !important;
+            border: 1.5px solid rgba(255, 255, 255, 0.9);
+            box-shadow: 0 0 14px rgba(96, 165, 250, 0.42), 0 4px 10px rgba(0,0,0,0.25) !important;
+        }
+        .bubble-out-plush {
+            background: linear-gradient(145deg, #f5f3ff, #ddd6fe) !important;
+            color: #1e1b4b !important;
+            border: 1.5px solid rgba(255, 255, 255, 0.9);
+            box-shadow: 0 0 14px rgba(167, 139, 250, 0.45), 0 4px 10px rgba(0,0,0,0.25) !important;
         }
         @keyframes pulse-ring {
             0% { transform: scale(0.8); opacity: 0.8; }
@@ -141,7 +182,7 @@
         <!-- 2. CHAT SCREEN -->
         <div id="chat-screen" class="shadow-2xl">
             <!-- Normal Header -->
-            <header id="normal-header" class="bg-gradient-to-r from-emerald-900 via-emerald-800 to-teal-900 text-white px-4 py-2.5 flex items-center justify-between shadow-md z-20">
+            <header id="normal-header" class="plush-header text-white px-3.5 py-2.5 flex items-center justify-between z-20">
                 <div class="flex items-center gap-3 min-w-0">
                     <div class="relative w-9 h-9 rounded-full bg-gradient-to-tr from-amber-400 to-emerald-500 p-[2px] shrink-0">
                         <div class="w-full h-full rounded-full bg-slate-900 flex items-center justify-center text-amber-300 font-bold text-xs">
@@ -162,7 +203,7 @@
                 <div class="flex items-center gap-1 shrink-0">
                     <!-- Call Dropdown Button (Video Call / Audio Call) -->
                     <div class="relative">
-                        <button type="button" id="header-call-btn" onclick="toggleCallMenu()" title="Call" class="p-2 hover:bg-white/10 active:scale-90 rounded-full transition text-emerald-200">
+                        <button type="button" id="header-call-btn" onclick="toggleCallMenu()" title="Call" class="plush-btn w-9 h-9 rounded-full flex items-center justify-center transition">
                             <i class="fa-solid fa-phone text-base"></i>
                         </button>
                         <div id="call-menu" class="hidden absolute right-0 mt-2 w-44 bg-white rounded-2xl shadow-2xl border border-slate-100 py-1.5 text-slate-700 z-30">
@@ -174,7 +215,7 @@
                             </button>
                         </div>
                     </div>
-                    <button type="button" onclick="openQRModal()" title="Show QR" class="p-2 hover:bg-white/10 rounded-full transition text-emerald-200">
+                    <button type="button" onclick="openQRModal()" title="Show QR" class="plush-btn w-9 h-9 rounded-full flex items-center justify-center transition">
                         <i class="fa-solid fa-qrcode text-base"></i>
                     </button>
                     <div class="relative">
@@ -243,7 +284,7 @@
             <main id="messages-container" class="overflow-y-auto overscroll-contain p-3 space-y-2 chat-bg min-h-0"></main>
 
             <!-- Bottom Dock -->
-            <div class="bg-[#f0f2f5] border-t border-slate-300 z-20">
+            <div class="plush-dock z-20">
                 <!-- WhatsApp-Style Pending Attachment Tray (For Pasted or Selected Files/Images before sending with caption) -->
                 <div id="attachment-tray" class="hidden bg-slate-900 text-white px-3 py-2 border-b border-slate-700">
                     <div class="flex items-center justify-between mb-1.5">
@@ -282,15 +323,15 @@
                     <input type="file" id="camera-input" accept="image/*" capture="environment" class="hidden" onchange="handleFileSelect(event)">
                     <input type="file" id="file-input" multiple class="hidden" onchange="handleFileSelect(event)">
 
-                    <button type="button" onclick="document.getElementById('file-input').click()" title="Attach Files (Max 1GB)" class="w-10 h-10 text-slate-600 hover:bg-slate-200 active:scale-90 rounded-full flex items-center justify-center shrink-0 transition">
+                    <button type="button" onclick="document.getElementById('file-input').click()" title="Attach Files (Max 1GB)" class="plush-btn w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition">
                         <i class="fa-solid fa-paperclip text-lg"></i>
                     </button>
 
-                    <button type="button" onclick="document.getElementById('camera-input').click()" title="Camera" class="w-10 h-10 text-slate-600 hover:bg-slate-200 active:scale-90 rounded-full flex items-center justify-center shrink-0 transition">
+                    <button type="button" onclick="document.getElementById('camera-input').click()" title="Camera" class="plush-btn w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition">
                         <i class="fa-solid fa-camera text-lg"></i>
                     </button>
 
-                    <div class="flex-1 min-w-0 bg-white rounded-3xl px-3.5 py-1.5 flex items-center gap-1.5 border border-slate-200 focus-within:border-emerald-500 shadow-sm">
+                    <div class="plush-input-pill flex-1 min-w-0 rounded-full px-3.5 py-1.5 flex items-center gap-1.5">
                         <textarea id="msg-input" rows="1" placeholder="Message or paste image..." autocomplete="off"
                             oninput="handleInputTyping(this)"
                             onkeydown="if(event.key==='Enter' && !event.shiftKey){ event.preventDefault(); sendText(); }"
@@ -301,7 +342,7 @@
                         </button>
                     </div>
 
-                    <button type="button" onclick="sendText()" class="w-10 h-10 bg-emerald-600 hover:bg-emerald-700 text-white rounded-full flex items-center justify-center shrink-0 shadow-md transition active:scale-90">
+                    <button type="button" onclick="sendText()" class="plush-btn w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition">
                         <i class="fa-solid fa-paper-plane text-sm"></i>
                     </button>
                 </footer>
@@ -457,9 +498,9 @@
         </div>
     </div>
 
-    <script src="storage.js?v=15"></script>
-    <script src="webrtc.js?v=15"></script>
-    <script src="media.js?v=15"></script>
-    <script src="app.js?v=15"></script>
+    <script src="storage.js?v=16"></script>
+    <script src="webrtc.js?v=16"></script>
+    <script src="media.js?v=16"></script>
+    <script src="app.js?v=16"></script>
 </body>
 </html>
