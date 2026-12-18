@@ -163,6 +163,8 @@ function closeQRModal() {
  * CREATE ROOM & QR SCANNER
  */
 function proceedCreateRoom() {
+    // Rotate a fresh random room token for each new room
+    localStorage.setItem('zap_room_token', Math.random().toString(36).substring(2, 8));
     localStorage.setItem('zap_paired', 'true');
     showChatScreen();
     openQRModal();
@@ -230,9 +232,19 @@ async function submitRoomPin() {
     }
 }
 
+function getCurrentRoomToken() {
+    let token = localStorage.getItem('zap_room_token') || '';
+    if (!token) {
+        token = Math.random().toString(36).substring(2, 8);
+        localStorage.setItem('zap_room_token', token);
+    }
+    return token;
+}
+
 async function copyRoomShareUrl() {
     const baseUrl = window.location.origin + window.location.pathname;
-    const shareUrl = `${baseUrl}?room=${encodeURIComponent(myPeerId)}`;
+    const token = getCurrentRoomToken();
+    const shareUrl = `${baseUrl}?room=${encodeURIComponent(myPeerId)}&code=${token}`;
     try {
         await navigator.clipboard.writeText(shareUrl);
         showToast('Room link copied!');
@@ -1346,8 +1358,68 @@ async function quickCopyText(msgId, event) {
 
 function startNewConnection() {
     document.getElementById('dropdown-menu')?.classList.add('hidden');
+    const goBtn = document.getElementById('go-to-chatroom-btn');
+    const goLabel = document.getElementById('go-to-chatroom-label');
+    const activePartner = localStorage.getItem('zap_partner_id');
+    const activeName = localStorage.getItem('zap_peer_name') || 'chatroom';
+
+    if (goBtn) {
+        if (localStorage.getItem('zap_paired') === 'true' && activePartner) {
+            goBtn.classList.remove('hidden');
+            if (goLabel) goLabel.innerText = `Go to your chatroom (${activeName})`;
+        } else {
+            goBtn.classList.add('hidden');
+        }
+    }
     document.getElementById('chat-screen').style.display = 'none';
     document.getElementById('home-screen').style.display = 'flex';
+}
+
+function goToActiveChatroom() {
+    showChatScreen();
+}
+
+async function deleteCurrentChat() {
+    document.getElementById('dropdown-menu')?.classList.add('hidden');
+    const activePeer = getActivePartnerId();
+    const peerName = document.getElementById('peer-name-display')?.innerText || 'this chat';
+    if (!confirm(`Permanently delete "${peerName}" and all its messages?`)) return;
+
+    // 1. Delete messages for this device from IndexedDB
+    if (db && activePeer) {
+        const tx = db.transaction("messages", "readwrite");
+        const store = tx.objectStore("messages");
+        const all = await new Promise(res => { store.getAll().onsuccess = e => res(e.target.result); });
+        all.forEach(m => {
+            if (m.chatId === activePeer) store.delete(m.id);
+        });
+    }
+
+    // 2. Remove from Connection History & clear pin if it was pinned
+    if (activePeer) {
+        const updated = getConnectionHistory().filter(i => i.peerId !== activePeer);
+        localStorage.setItem('zap_conn_history', JSON.stringify(updated));
+        if (getPinnedPeerId() === activePeer) {
+            localStorage.removeItem('zap_pinned_peer_id');
+        }
+    }
+
+    // 3. Close active connection & reset current chat UI
+    if (conn) {
+        try { conn.close(); } catch (e) {}
+        conn = null;
+    }
+    messageMap.clear();
+    const msgContainer = document.getElementById('messages-container');
+    if (msgContainer) msgContainer.innerHTML = '';
+
+    localStorage.removeItem('zap_partner_id');
+    localStorage.removeItem('zap_peer_name');
+    localStorage.removeItem('zap_peer_dp');
+    localStorage.removeItem('zap_paired');
+
+    showToast('Chat deleted');
+    startNewConnection();
 }
 
 function getPinnedPeerId() {

@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, interactive-widget=resizes-content">
-    <meta name="theme-color" content="#065f46">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
+    <meta name="theme-color" content="#0f172a">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <title>Zap</title>
@@ -165,8 +165,11 @@
                 </div>
 
                 <div class="space-y-3 pt-2">
+                    <button type="button" id="go-to-chatroom-btn" onclick="goToActiveChatroom()" class="hidden w-full py-3.5 bg-indigo-600/90 hover:bg-indigo-500 active:scale-[0.98] transition-all text-white font-bold rounded-2xl shadow-lg border border-indigo-400/40 flex items-center justify-center gap-2.5 text-sm">
+                        <i class="fa-solid fa-arrow-right-to-bracket"></i> <span id="go-to-chatroom-label">Go to your chatroom</span>
+                    </button>
                     <button type="button" onclick="startCreateRoom()" class="w-full py-4 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 active:scale-[0.98] transition-all text-white font-bold rounded-2xl shadow-lg shadow-emerald-900/50 flex items-center justify-center gap-3 text-base">
-                        <i class="fa-solid fa-plus-circle text-lg"></i> Create Room
+                        <i class="fa-solid fa-plus-circle text-lg"></i> Create New Room
                     </button>
                     <button type="button" onclick="startScanQR()" class="w-full py-4 bg-white/10 hover:bg-white/15 active:scale-[0.98] backdrop-blur-md border border-white/15 transition-all text-white font-semibold rounded-2xl flex items-center justify-center gap-3 text-base">
                         <i class="fa-solid fa-qrcode text-lg text-emerald-400"></i> Scan QR
@@ -179,7 +182,7 @@
         <!-- 2. CHAT SCREEN -->
         <div id="chat-screen" class="shadow-2xl">
             <!-- Normal Header -->
-            <header id="normal-header" class="plush-header text-white px-3.5 py-2.5 flex items-center justify-between z-20">
+            <header id="normal-header" class="plush-header text-white px-3.5 py-2.5 flex items-center justify-between z-20" style="padding-top: max(10px, env(safe-area-inset-top));">
                 <div class="flex items-center gap-3 min-w-0 cursor-pointer" onclick="openProfileModal()" title="Edit My Profile">
                     <div class="plush-avatar relative w-10 h-10 rounded-full bg-gradient-to-tr from-sky-300 via-indigo-300 to-purple-300 p-[2px] shrink-0 overflow-hidden">
                         <div class="w-full h-full rounded-full bg-slate-900 flex items-center justify-center text-amber-300 font-bold text-xs overflow-hidden">
@@ -243,8 +246,11 @@
                             <button type="button" id="menu-install-btn" onclick="installPWA()" class="hidden w-full text-left px-4 py-2.5 text-sm text-emerald-300 hover:bg-white/10 font-medium flex items-center gap-2.5">
                                 <i class="fa-solid fa-mobile-screen-button"></i> Install App
                             </button>
-                            <button type="button" onclick="clearChatOnly()" class="w-full text-left px-4 py-2.5 text-sm text-rose-300 hover:bg-rose-500/15 font-medium flex items-center gap-2.5 border-t border-slate-700/70 mt-1">
-                                <i class="fa-solid fa-trash-can"></i> Clear Chat
+                            <button type="button" onclick="clearChatOnly()" class="w-full text-left px-4 py-2.5 text-sm text-amber-300 hover:bg-amber-500/15 font-medium flex items-center gap-2.5 border-t border-slate-700/70 mt-1">
+                                <i class="fa-solid fa-broom"></i> Clear Chat
+                            </button>
+                            <button type="button" onclick="deleteCurrentChat()" class="w-full text-left px-4 py-2.5 text-sm text-rose-400 hover:bg-rose-500/15 font-medium flex items-center gap-2.5">
+                                <i class="fa-solid fa-trash-can"></i> Delete Chat
                             </button>
                         </div>
                     </div>
@@ -326,7 +332,7 @@
                 <footer class="px-2 py-2 flex items-end gap-1.5">
                     <input type="file" id="camera-input" accept="image/*" capture="environment" class="hidden" onchange="handleFileSelect(event)">
                     <input type="file" id="gallery-input" accept="image/*,video/*" multiple class="hidden" onchange="handleFileSelect(event)">
-                    <input type="file" id="file-input" accept="*/*" multiple class="hidden" onchange="handleFileSelect(event)">
+                    <input type="file" id="file-input" accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip,.rar,.7z,.apk,.mp3,.wav,.m4a,.json,.html,.css,.js,application/*,text/*,audio/*" multiple class="hidden" onchange="handleFileSelect(event)">
 
                     <button type="button" onclick="document.getElementById('file-input').click()" title="Attach Files (Max 1GB)" class="plush-btn w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition">
                         <i class="fa-solid fa-paperclip text-lg"></i>
@@ -519,18 +525,24 @@
         </div>
     </div>
 
-    <!-- CONNECTION HISTORY MODAL (Shows all connected devices locally) -->
-    <div id="history-modal" class="hidden fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-4" onclick="if(event.target===this) closeHistoryModal()">
-        <div class="bg-slate-900 border border-indigo-300/30 rounded-3xl p-5 max-w-sm w-full shadow-2xl space-y-3 text-white max-h-[80vh] flex flex-col">
-            <div class="flex items-center justify-between">
-                <h3 class="font-bold text-base text-indigo-100 flex items-center gap-2">
-                    <i class="fa-solid fa-comments text-purple-300"></i> Chats &amp; Pinned
-                </h3>
-                <button type="button" onclick="closeHistoryModal()" class="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center">
-                    <i class="fa-solid fa-xmark text-sm"></i>
+    <!-- CHATS & PINNED FULL-PAGE VIEW -->
+    <div id="history-modal" class="hidden fixed inset-0 bg-[#0b1120] z-50 flex flex-col text-white">
+        <header class="bg-slate-900/95 border-b border-slate-700/60 px-4 py-3 flex items-center justify-between max-w-2xl w-full mx-auto">
+            <div class="flex items-center gap-3">
+                <button type="button" onclick="closeHistoryModal()" class="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition">
+                    <i class="fa-solid fa-arrow-left text-sm"></i>
                 </button>
+                <div>
+                    <h3 class="font-bold text-base text-white leading-tight">Chats &amp; Pinned</h3>
+                    <p class="text-[11px] text-slate-400">Tap any chat to open</p>
+                </div>
             </div>
-            <div id="history-list" class="flex-1 overflow-y-auto space-y-2 pr-1"></div>
+            <button type="button" onclick="closeHistoryModal(); startNewConnection();" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold flex items-center gap-1.5 transition shadow">
+                <i class="fa-solid fa-plus"></i> New Room
+            </button>
+        </header>
+        <div class="flex-1 overflow-y-auto max-w-2xl w-full mx-auto p-4">
+            <div id="history-list" class="space-y-2.5"></div>
         </div>
     </div>
 
@@ -591,9 +603,9 @@
         </div>
     </div>
 
-    <script src="storage.js?v=22"></script>
-    <script src="webrtc.js?v=22"></script>
-    <script src="media.js?v=22"></script>
-    <script src="app.js?v=22"></script>
+    <script src="storage.js?v=23"></script>
+    <script src="webrtc.js?v=23"></script>
+    <script src="media.js?v=23"></script>
+    <script src="app.js?v=23"></script>
 </body>
 </html>
