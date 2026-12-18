@@ -291,7 +291,7 @@ function updateRoomHeaderStatus() {
         if (icon) icon.className = 'fa-solid fa-users text-emerald-300';
         const peerEl = document.getElementById('peer-name-display');
         if (peerEl) peerEl.innerText = localStorage.getItem('zap_group_name') || 'Group Room';
-        setStatus(`${count + 1}/${MAX_GROUP_PEERS} online`, 'green', false);
+        setStatus(`${count + 1} online`, 'green', false);
     } else if (count === 1) {
         const icon = document.getElementById('peer-avatar-icon');
         if (icon) icon.className = 'fa-solid fa-crown';
@@ -384,9 +384,31 @@ function attachPeerConnection(activeConn, basePeerId) {
         }
 
         if (data.type === 'typing') {
-            if (isPartnerOnline && roomMode === '1to1') {
-                setStatus(data.isTyping ? 'typing...' : 'Connected', 'green', false);
+            if (isPartnerOnline) {
+                if (data.isTyping) {
+                    const who = data.name || peersMap.get(basePeerId)?.name || 'Someone';
+                    setStatus(`${who} is typing...`, 'green', false);
+                } else {
+                    updateRoomHeaderStatus();
+                }
             }
+            return;
+        }
+
+        if (data.type === 'kicked') {
+            wipeCurrentRoomLocally('You were removed by the host');
+            return;
+        }
+
+        if (data.type === 'room-ended') {
+            wipeCurrentRoomLocally('Host ended and deleted the room');
+            return;
+        }
+
+        if (data.type === 'member-left') {
+            peersMap.delete(basePeerId);
+            showToast(`${data.name || 'A member'} left`);
+            updateRoomHeaderStatus();
             return;
         }
 

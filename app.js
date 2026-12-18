@@ -19,13 +19,24 @@ function generateUniqueDeviceId() {
     return 'zap-' + Math.random().toString(36).substring(2, 10) + Date.now().toString(36);
 }
 
-const titles = ["Apex", "Alpha", "Titan", "Prime", "Royal", "Elite", "Vortex", "Blaze", "Victor", "Zenith"];
-const ranks = ["King", "Boss", "Legend", "Champion", "Maverick", "Ace", "Chief", "Phantom", "Striker", "Conqueror"];
-
 let myDeviceName = (localStorage.getItem('zap_device_name') || '').trim();
-if (!myDeviceName) {
-    myDeviceName = `${titles[Math.floor(Math.random() * titles.length)]}-${ranks[Math.floor(Math.random() * ranks.length)]}`;
+
+function syncHomeName(val) {
+    myDeviceName = String(val || '').trim();
+    if (myDeviceName) localStorage.setItem('zap_device_name', myDeviceName);
+}
+
+function ensureUserName() {
+    const homeInput = document.getElementById('home-name-input');
+    const candidate = (homeInput?.value || myDeviceName || '').trim();
+    if (!candidate) {
+        showToast('Please enter your name first');
+        homeInput?.focus();
+        return false;
+    }
+    myDeviceName = candidate;
     localStorage.setItem('zap_device_name', myDeviceName);
+    return true;
 }
 let myAvatarData = localStorage.getItem('zap_my_dp') || '';
 let tempDraftDP = '';
@@ -36,8 +47,8 @@ if (!myPeerId || myPeerId.length < 10) {
     localStorage.setItem('zap_my_peer_id', myPeerId);
 }
 
-const labelEl = document.getElementById('my-device-label');
-if (labelEl) labelEl.innerText = myDeviceName;
+const homeNameEl = document.getElementById('home-name-input');
+if (homeNameEl && myDeviceName) homeNameEl.value = myDeviceName;
 
 let toastTimer = null;
 function showToast(msg) {
@@ -137,6 +148,7 @@ function proceedCreateRoom() {
     localStorage.setItem('zap_room_mode', roomMode);
     localStorage.setItem('zap_room_token', Math.random().toString(36).substring(2, 8));
     localStorage.setItem('zap_paired', 'true');
+    localStorage.setItem('zap_is_host', 'true');
     setAppRoute(`/room/${encodeURIComponent(myPeerId)}?mode=${roomMode}`);
     showChatScreen();
     updateRoomHeaderStatus();
@@ -145,6 +157,7 @@ function proceedCreateRoom() {
 }
 
 function startCreateRoom() {
+    if (!ensureUserName()) return;
     if (localStorage.getItem('zap_pin_verified') === 'true') { proceedCreateRoom(); return; }
     document.getElementById('pin-error-msg')?.classList.add('hidden');
     const inp = document.getElementById('secret-pin-input');
@@ -337,6 +350,7 @@ function closeQRModal() {
 }
 
 async function startScanQR() {
+    if (!ensureUserName()) return;
     const modal = document.getElementById('scanner-modal');
     const statusEl = document.getElementById('scanner-status');
     modal.style.display = 'flex'; statusEl.innerText = 'Starting camera...';
@@ -620,7 +634,7 @@ function handleInputTyping(el) {
     const now = Date.now();
     if (now - lastTypingSent > 1500) {
         lastTypingSent = now;
-        broadcastPacket({ type: 'typing', isTyping: true });
+        broadcastPacket({ type: 'typing', isTyping: true, name: myDeviceName });
         clearTimeout(typingTimeout);
         typingTimeout = setTimeout(() => broadcastPacket({ type: 'typing', isTyping: false }), 2000);
     }
@@ -653,6 +667,7 @@ async function sendText() {
     if (getConnectedCount() > 0) {
         broadcastPacket({ type: 'text', id: msgObj.id, senderName: myDeviceName, text, replyTo: msgObj.replyTo, timestamp: msgObj.timestamp });
     } else showToast("Saved to queue • Sends when online");
+    handleAIPromptIfTriggered(text);
 }
 
 function linkifyHTML(raw) {
@@ -798,7 +813,7 @@ function renderMessage(msg, animate) {
     const bubble = document.createElement('div');
     bubble.className = `bubble-card max-w-[85%] rounded-2xl ${isMedia ? 'p-1.5' : 'px-3 py-2'} shadow-sm text-[14.5px] relative ${isMe ? 'bubble-out-plush rounded-tr-sm' : 'bubble-in-plush rounded-tl-sm'}`;
 
-    const senderTag = (!isMe && (roomMode === 'group' || msg.senderName?.startsWith('Drop (')))
+    const senderTag = (!isMe && (roomMode === 'group' || msg.senderName === 'Zap AI' || msg.senderName?.startsWith('Drop (')))
         ? `<div class="text-[10.5px] font-bold text-emerald-300 mb-0.5 px-1">${escapeHTML(msg.senderName || 'Member')}</div>` : '';
     const replyHTML = msg.replyTo ? `<div class="mb-1.5 px-2.5 py-1 rounded-lg bg-black/20 border-l-2 border-emerald-400 text-xs"><div class="font-bold text-emerald-300 text-[10.5px]">${escapeHTML(msg.replyTo.senderName)}</div><div class="text-slate-200/90 truncate">${escapeHTML(msg.replyTo.preview)}</div></div>` : '';
     const tickClass = msg.delivered ? 'fa-solid fa-check-double text-emerald-300 text-[10px]' : 'fa-solid fa-check text-slate-400 text-[10px]';
@@ -828,7 +843,20 @@ function renderMessage(msg, animate) {
                 ${msg.caption ? `<p class="whitespace-pre-wrap break-words leading-snug px-1.5 pt-1.5 text-[14px]">${linkifyHTML(msg.caption)}</p>` : ''}
                 <div class="px-1.5 pt-1 pb-0.5 flex items-center justify-between text-[10px] text-slate-400"><span>${formatSize(msg.fileSize)}</span><div class="flex items-center gap-1"><span>${timeStr}</span>${isMe ? `<i id="tick-${msg.id}" class="${tickClass}"></i>` : ''}</div></div>${reactHTML}`;
         } else {
+            const isAudio = msg.mimeType?.startsWith('audio/') || /\.(mp3|wav|m4a|amr|ogg)$/i.test(msg.fileName || '');
             const isPdf = msg.mimeType === 'application/pdf' || msg.fileName?.toLowerCase().endsWith('.pdf');
+            if (isAudio) {
+                bubble.innerHTML = `${senderTag}${replyHTML}
+                    <div class="bg-black/25 rounded-xl p-2 min-w-[220px] space-y-1.5">
+                        <div class="flex items-center justify-between text-[11px] text-emerald-300 font-semibold">
+                            <span class="truncate max-w-[160px]"><i class="fa-solid fa-music mr-1"></i>${escapeHTML(msg.fileName || 'Audio')}</span>
+                            <a href="${url}" download="${escapeHTML(msg.fileName)}" onclick="event.stopPropagation()" class="w-6 h-6 bg-emerald-600 text-white rounded-full flex items-center justify-center shrink-0"><i class="fa-solid fa-download text-[10px]"></i></a>
+                        </div>
+                        <audio src="${url}" controls preload="metadata" class="w-full h-8"></audio>
+                    </div>
+                    ${msg.caption ? `<p class="whitespace-pre-wrap break-words leading-snug pt-1 text-[14px]">${linkifyHTML(msg.caption)}</p>` : ''}
+                    <div class="pt-1 flex items-center justify-between text-[10px] text-slate-400 gap-3"><span>${formatSize(msg.fileSize)}</span><div class="flex items-center gap-1"><span>${timeStr}</span>${isMe ? `<i id="tick-${msg.id}" class="${tickClass}"></i>` : ''}</div></div>${reactHTML}`;
+            } else {
             bubble.innerHTML = `${senderTag}${replyHTML}
                 <div onclick="openDocumentFile('${msg.id}')" class="cursor-pointer flex items-center justify-between gap-3 bg-black/25 hover:bg-black/35 px-3 py-2 rounded-xl min-w-[160px]">
                     <div class="flex items-center gap-2.5"><i class="fa-solid ${isPdf ? 'fa-file-pdf text-rose-400' : 'fa-file-lines text-emerald-300'} text-lg"></i><span class="font-bold text-xs">${isPdf ? 'PDF' : escapeHTML((msg.fileName.split('.').pop() || 'FILE').toUpperCase().slice(0, 5))}</span></div>
@@ -836,6 +864,7 @@ function renderMessage(msg, animate) {
                 </div>
                 ${msg.caption ? `<p class="whitespace-pre-wrap break-words leading-snug pt-1 text-[14px]">${linkifyHTML(msg.caption)}</p>` : ''}
                 <div class="pt-1 flex items-center justify-between text-[10px] text-slate-400 gap-3"><span>${formatSize(msg.fileSize)}</span><div class="flex items-center gap-1"><span>${timeStr}</span>${isMe ? `<i id="tick-${msg.id}" class="${tickClass}"></i>` : ''}</div></div>${reactHTML}`;
+            }
         }
     }
     attachInteractionHandlers(wrapper, msg.id);
@@ -923,3 +952,208 @@ window.addEventListener('beforeunload', () => {
     peersMap.forEach(v => { try { v.conn?.close(); } catch (e) {} });
     if (peer) peer.destroy();
 });
+
+// ==============================================================================
+// ROOM INFO PANEL, HOST KICK, END FOR ALL & LEAVE ROOM
+// ==============================================================================
+function isRoomHost() {
+    return localStorage.getItem('zap_is_host') === 'true';
+}
+
+function openRoomInfoModal() {
+    const listEl = document.getElementById('room-members-list');
+    const countEl = document.getElementById('room-info-count');
+    const endBtn = document.getElementById('btn-host-end-room');
+    if (!listEl) return;
+
+    const totalOnline = getConnectedCount() + 1;
+    if (countEl) countEl.innerText = `${totalOnline} online`;
+    if (endBtn) endBtn.classList.toggle('hidden', !isRoomHost());
+
+    listEl.innerHTML = '';
+
+    // Self row
+    const selfRow = document.createElement('div');
+    selfRow.className = 'flex items-center justify-between gap-2.5 p-2.5 rounded-2xl bg-emerald-500/15 border border-emerald-400/30';
+    selfRow.innerHTML = `
+        <div class="flex items-center gap-2.5 min-w-0">
+            <div class="w-9 h-9 rounded-full overflow-hidden bg-slate-800 flex items-center justify-center text-emerald-300 shrink-0">
+                ${myAvatarData ? `<img src="${myAvatarData}" class="w-full h-full object-cover">` : '<i class="fa-solid fa-user text-xs"></i>'}
+            </div>
+            <div class="min-w-0">
+                <div class="text-sm font-semibold truncate">${escapeHTML(myDeviceName || 'You')} <span class="text-[10px] text-emerald-300">(You)</span></div>
+                <div class="text-[10px] text-emerald-400">${isRoomHost() ? 'Host • Online' : 'Online'}</div>
+            </div>
+        </div>
+        <button type="button" onclick="closeRoomInfoModal(); openProfileModal();" class="text-[11px] bg-white/10 hover:bg-white/20 px-2.5 py-1 rounded-lg font-semibold">Edit</button>
+    `;
+    listEl.appendChild(selfRow);
+
+    // Connected peers
+    peersMap.forEach((entry, pid) => {
+        const isOnline = !!entry.conn?.open;
+        const lastStr = isOnline ? 'Online' : (entry.lastActive ? 'Last active ' + new Date(entry.lastActive).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Offline');
+        const row = document.createElement('div');
+        row.className = 'flex items-center justify-between gap-2.5 p-2.5 rounded-2xl bg-slate-800/80 border border-slate-700/70';
+        row.innerHTML = `
+            <div class="flex items-center gap-2.5 min-w-0">
+                <div class="w-9 h-9 rounded-full overflow-hidden bg-slate-900 flex items-center justify-center text-slate-300 shrink-0">
+                    ${entry.avatar ? `<img src="${entry.avatar}" class="w-full h-full object-cover">` : '<i class="fa-solid fa-user text-xs"></i>'}
+                </div>
+                <div class="min-w-0">
+                    <div class="text-sm font-semibold truncate">${escapeHTML(entry.name || 'Member')}</div>
+                    <div class="text-[10px] ${isOnline ? 'text-emerald-400' : 'text-slate-400'}">${lastStr}</div>
+                </div>
+            </div>
+            ${isRoomHost() ? `<button type="button" onclick="kickMember('${pid}')" class="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/40 text-rose-300 text-[11px] font-semibold">Remove</button>` : ''}
+        `;
+        listEl.appendChild(row);
+    });
+
+    document.getElementById('room-info-modal').classList.remove('hidden');
+}
+
+function closeRoomInfoModal() {
+    document.getElementById('room-info-modal')?.classList.add('hidden');
+}
+
+function kickMember(pid) {
+    if (!isRoomHost()) return;
+    const entry = peersMap.get(pid);
+    if (!entry) return;
+    if (!confirm(`Remove "${entry.name || 'this member'}" from the room?`)) return;
+    try {
+        if (entry.conn?.open) entry.conn.send({ type: 'kicked' });
+        setTimeout(() => { try { entry.conn?.close(); } catch (e) {} }, 250);
+    } catch (e) {}
+    peersMap.delete(pid);
+    updateRoomHeaderStatus();
+    openRoomInfoModal();
+    showToast(`${entry.name || 'Member'} removed`);
+}
+
+async function hostEndAndDeleteRoom() {
+    if (!isRoomHost()) return;
+    if (!confirm('End and delete this room and all messages for EVERYONE?')) return;
+    broadcastPacket({ type: 'room-ended' });
+    await wipeCurrentRoomLocally('Room ended for everyone');
+}
+
+async function leaveCurrentRoom() {
+    closeRoomInfoModal();
+    if (!confirm('Leave this room?')) return;
+    broadcastPacket({ type: 'member-left', peerId: myPeerId, name: myDeviceName });
+    if (conn) { try { conn.close(); } catch (e) {} conn = null; }
+    peersMap.forEach(v => { try { v.conn?.close(); } catch (e) {} });
+    peersMap.clear();
+    localStorage.removeItem('zap_paired');
+    localStorage.removeItem('zap_is_host');
+    startNewConnection();
+}
+
+async function wipeCurrentRoomLocally(toastText) {
+    closeRoomInfoModal();
+    const activePeer = getActivePartnerId();
+    if (db && activePeer) {
+        const tx = db.transaction("messages", "readwrite"), store = tx.objectStore("messages");
+        const all = await new Promise(res => { store.getAll().onsuccess = e => res(e.target.result); });
+        all.forEach(m => { if (m.chatId === activePeer) store.delete(m.id); });
+    }
+    if (activePeer) {
+        localStorage.setItem('zap_conn_history', JSON.stringify(getConnectionHistory().filter(i => i.peerId !== activePeer)));
+        if (getPinnedPeerId() === activePeer) localStorage.removeItem('zap_pinned_peer_id');
+    }
+    peersMap.forEach(v => { try { v.conn?.close(); } catch (e) {} });
+    peersMap.clear();
+    conn = null;
+    messageMap.clear();
+    const c = document.getElementById('messages-container');
+    if (c) c.innerHTML = '';
+    ['zap_partner_id', 'zap_peer_name', 'zap_peer_dp', 'zap_paired', 'zap_is_host'].forEach(k => localStorage.removeItem(k));
+    showToast(toastText);
+    startNewConnection();
+}
+
+// ==============================================================================
+// @ai / @AI ASSISTANT (1-to-1 & Group, Daily Quota via Vercel Env)
+// ==============================================================================
+function getTodayKey() {
+    return new Date().toISOString().slice(0, 10);
+}
+
+function getAIUsageCount() {
+    try {
+        const raw = JSON.parse(localStorage.getItem('zap_ai_usage') || '{}');
+        return raw.date === getTodayKey() ? Number(raw.count || 0) : 0;
+    } catch (e) { return 0; }
+}
+
+function incrementAIUsageCount() {
+    const next = getAIUsageCount() + 1;
+    localStorage.setItem('zap_ai_usage', JSON.stringify({ date: getTodayKey(), count: next }));
+    return next;
+}
+
+async function handleAIPromptIfTriggered(rawText) {
+    // Match "@ai " or "@AI " (case-insensitive) followed by a space and prompt
+    if (!/^@ai\s+/i.test(rawText)) return;
+    const prompt = rawText.replace(/^@ai\s+/i, '').trim();
+    if (!prompt) return;
+
+    const usedToday = getAIUsageCount();
+    const thinkingId = 'ai-' + Date.now();
+    const thinkingMsg = {
+        id: thinkingId,
+        chatId: getActivePartnerId(),
+        sender: 'peer',
+        senderName: 'Zap AI',
+        type: 'text',
+        text: 'Thinking...',
+        timestamp: Date.now(),
+        size: 20
+    };
+    messageMap.set(thinkingId, thinkingMsg);
+    renderMessage(thinkingMsg, true);
+
+    try {
+        const res = await fetch('/api/ai', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ prompt, usedToday })
+        });
+        const data = await res.json().catch(() => ({}));
+        const replyText = data?.reply || 'AI abhi available nahi hai.';
+
+        if (res.ok && data.ok) {
+            incrementAIUsageCount();
+        }
+
+        const aiMsg = {
+            id: thinkingId,
+            chatId: getActivePartnerId(),
+            sender: 'peer',
+            senderName: 'Zap AI',
+            type: 'text',
+            text: replyText,
+            timestamp: Date.now(),
+            size: replyText.length * 2
+        };
+
+        document.getElementById(`msg-${thinkingId}`)?.remove();
+        messageMap.set(thinkingId, aiMsg);
+        renderMessage(aiMsg, true);
+        await saveMessageToDB(aiMsg);
+
+        // Broadcast AI answer to connected peers in 1-to-1 or Group
+        broadcastPacket({
+            type: 'text',
+            id: aiMsg.id,
+            senderName: 'Zap AI',
+            text: aiMsg.text,
+            timestamp: aiMsg.timestamp
+        });
+    } catch (e) {
+        document.getElementById(`msg-${thinkingId}`)?.remove();
+        showToast('AI request failed');
+    }
+}

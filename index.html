@@ -75,9 +75,10 @@
             </div>
             <div>
                 <h1 class="text-3xl font-extrabold tracking-tight">Zap</h1>
-                <div class="mt-2 inline-flex items-center gap-2 bg-white/10 px-3.5 py-1 rounded-full text-xs text-emerald-300 font-semibold">
-                    <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
-                    <span id="my-device-label">Apex-King</span>
+                <div class="mt-2 bg-slate-900/90 border border-slate-700/70 rounded-2xl p-3 text-left space-y-1.5">
+                    <label class="text-[11px] font-semibold text-emerald-300 ml-1">Your Name (Required)</label>
+                    <input id="home-name-input" type="text" maxlength="24" placeholder="Enter your name..." oninput="syncHomeName(this.value)"
+                        class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-500">
                 </div>
             </div>
 
@@ -108,7 +109,7 @@
     <!-- 2. CHAT SCREEN -->
     <div id="chat-screen" class="shadow-2xl">
         <header id="normal-header" class="plush-header text-white px-3.5 py-2.5 flex items-center justify-between z-20">
-            <div class="flex items-center gap-3 min-w-0 cursor-pointer" onclick="openProfileModal()">
+            <div class="flex items-center gap-3 min-w-0 cursor-pointer" onclick="openRoomInfoModal()" title="Room Info & Members">
                 <div class="w-9 h-9 rounded-full bg-slate-800 border border-emerald-400/50 flex items-center justify-center text-emerald-300 shrink-0 overflow-hidden">
                     <img id="peer-avatar-img" src="" alt="" class="hidden w-full h-full object-cover">
                     <i id="peer-avatar-icon" class="fa-solid fa-crown text-xs"></i>
@@ -221,6 +222,28 @@
         </div>
     </div>
 
+</div>
+
+<!-- ROOM INFO & MEMBERS MODAL -->
+<div id="room-info-modal" class="hidden fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-4" onclick="if(event.target===this) closeRoomInfoModal()">
+    <div class="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-4 text-white shadow-2xl max-h-[82vh] flex flex-col">
+        <div class="flex items-center justify-between">
+            <div>
+                <h3 class="font-bold text-base flex items-center gap-2"><i class="fa-solid fa-users text-emerald-400"></i> Room Info</h3>
+                <p id="room-info-count" class="text-[11px] text-slate-400 mt-0.5">1 online</p>
+            </div>
+            <button type="button" onclick="closeRoomInfoModal()" class="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center"><i class="fa-solid fa-xmark text-sm"></i></button>
+        </div>
+        <div id="room-members-list" class="flex-1 overflow-y-auto space-y-2 pr-1"></div>
+        <div class="space-y-2 border-t border-slate-700/70 pt-3">
+            <button type="button" id="btn-host-end-room" onclick="hostEndAndDeleteRoom()" class="hidden w-full py-2.5 bg-rose-600 hover:bg-rose-500 text-white font-bold rounded-xl text-xs transition flex items-center justify-center gap-2">
+                <i class="fa-solid fa-trash-can"></i> End &amp; Delete Room for All
+            </button>
+            <button type="button" onclick="leaveCurrentRoom()" class="w-full py-2.5 bg-white/10 hover:bg-white/20 text-slate-100 font-semibold rounded-xl text-xs transition flex items-center justify-center gap-2">
+                <i class="fa-solid fa-right-from-bracket"></i> Leave Room
+            </button>
+        </div>
+    </div>
 </div>
 
 <!-- ROOM SETTINGS MODAL (1-to-1 / Group + One-Time Drop Link) -->
@@ -385,9 +408,9 @@
 
 <div id="toast" class="hidden fixed top-16 left-1/2 -translate-x-1/2 bg-slate-900/95 text-white text-xs font-medium px-4 py-2 rounded-full shadow-xl border border-slate-700 z-[80]"></div>
 
-<script src="/storage.js?v=24"></script>
-<script src="/webrtc.js?v=24"></script>
-<script src="/media.js?v=24"></script>
-<script src="/app.js?v=24"></script>
+<script src="/storage.js?v=25"></script>
+<script src="/webrtc.js?v=25"></script>
+<script src="/media.js?v=25"></script>
+<script src="/app.js?v=25"></script>
 </body>
 </html>
