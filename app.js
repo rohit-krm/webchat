@@ -162,11 +162,89 @@ function closeQRModal() {
 /**
  * CREATE ROOM & QR SCANNER
  */
-function startCreateRoom() {
+function proceedCreateRoom() {
     localStorage.setItem('zap_paired', 'true');
     showChatScreen();
     openQRModal();
     bootPeerNetwork(false);
+}
+
+function startCreateRoom() {
+    // Ask Secret PIN once per device (saved locally after Vercel env verification)
+    if (localStorage.getItem('zap_pin_verified') === 'true') {
+        proceedCreateRoom();
+        return;
+    }
+    const modal = document.getElementById('pin-modal');
+    const input = document.getElementById('secret-pin-input');
+    const errEl = document.getElementById('pin-error-msg');
+    if (errEl) errEl.classList.add('hidden');
+    if (input) input.value = '';
+    if (modal) modal.classList.remove('hidden');
+    setTimeout(() => input?.focus(), 80);
+}
+
+function closePinModal() {
+    document.getElementById('pin-modal')?.classList.add('hidden');
+}
+
+async function submitRoomPin() {
+    const input = document.getElementById('secret-pin-input');
+    const errEl = document.getElementById('pin-error-msg');
+    const btn = document.getElementById('pin-submit-btn');
+    const pin = (input?.value || '').trim();
+
+    if (!pin) {
+        if (errEl) { errEl.innerText = 'Please enter PIN'; errEl.classList.remove('hidden'); }
+        return;
+    }
+
+    if (btn) { btn.disabled = true; btn.innerText = '...'; }
+    if (errEl) errEl.classList.add('hidden');
+
+    try {
+        const res = await fetch('/api/verify-pin', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ pin })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.ok) {
+            localStorage.setItem('zap_pin_verified', 'true');
+            closePinModal();
+            showToast('Unlocked!');
+            proceedCreateRoom();
+        } else {
+            if (errEl) {
+                errEl.innerText = data.error || 'Incorrect PIN';
+                errEl.classList.remove('hidden');
+            }
+        }
+    } catch (e) {
+        if (errEl) {
+            errEl.innerText = 'Network error. Try again.';
+            errEl.classList.remove('hidden');
+        }
+    } finally {
+        if (btn) { btn.disabled = false; btn.innerText = 'Unlock'; }
+    }
+}
+
+async function copyRoomShareUrl() {
+    const baseUrl = window.location.origin + window.location.pathname;
+    const shareUrl = `${baseUrl}?room=${encodeURIComponent(myPeerId)}`;
+    try {
+        await navigator.clipboard.writeText(shareUrl);
+        showToast('Room link copied!');
+    } catch (e) {
+        const ta = document.createElement('textarea');
+        ta.value = shareUrl;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+        showToast('Room link copied!');
+    }
 }
 
 async function startScanQR() {
@@ -359,6 +437,20 @@ window.addEventListener('DOMContentLoaded', async () => {
     await initDB();
     const isPaired = localStorage.getItem('zap_paired');
     const savedPeerName = localStorage.getItem('zap_peer_name');
+
+    // Auto-join room from shareable URL (?room=zap-...) without asking for PIN
+    const urlParams = new URLSearchParams(window.location.search);
+    const roomFromUrl = (urlParams.get('room') || '').trim();
+    if (roomFromUrl && roomFromUrl.startsWith('zap-') && roomFromUrl !== myPeerId) {
+        localStorage.setItem('zap_partner_id', roomFromUrl);
+        localStorage.setItem('zap_paired', 'true');
+        window.history.replaceState({}, document.title, window.location.pathname);
+        showChatScreen();
+        await loadMessagesFromDB(roomFromUrl);
+        setStatus('Joining room...', 'yellow', false);
+        bootPeerNetwork(false);
+        return;
+    }
 
     const pinnedId = getPinnedPeerId();
     if (pinnedId) {
