@@ -824,7 +824,8 @@ function renderMessage(msg, animate) {
     wrapper.className = `flex ${isMe ? 'justify-end' : 'justify-start'} p-0.5 ${animate ? 'msg-animate' : ''}`;
     const isMedia = msg.type === 'album' || (msg.type === 'file' && (msg.mimeType?.startsWith('image/') || msg.mimeType?.startsWith('video/')));
     const bubble = document.createElement('div');
-    bubble.className = `bubble-card max-w-[85%] rounded-2xl ${isMedia ? 'p-1.5' : 'px-3 py-2'} shadow-sm text-[14.5px] relative ${isMe ? 'bubble-out-plush rounded-tr-sm' : 'bubble-in-plush rounded-tl-sm'}`;
+    const isAIMsg = !isMe && msg.senderName === 'Zap AI';
+    bubble.className = `bubble-card max-w-[85%] rounded-2xl ${isMedia ? 'p-1.5' : 'px-3 py-2'} shadow-sm text-[14.5px] relative ${isMe ? 'bubble-out-plush rounded-tr-sm' : (isAIMsg ? 'bubble-ai rounded-tl-sm' : 'bubble-in-plush rounded-tl-sm')}`;
 
     const currentSenderKey = isMe ? '__ME__' : (msg.senderName || 'Member');
     const isSameAsPrev = (currentSenderKey === lastRenderedSenderKey);
@@ -1140,14 +1141,29 @@ async function handleAIPromptIfTriggered(rawText) {
         if (secEl) secEl.innerText = `${aiSecs}s`;
     }, 1000);
 
+    // Collect last 20 text messages from current chat for context
+    const recentHistory = [];
+    messageMap.forEach((m) => {
+        if (m.id !== thinkingId && m.type === 'text' && m.text) {
+            recentHistory.push({
+                sender: m.sender === 'me' ? (myDeviceName || 'You') : (m.senderName || 'Member'),
+                text: String(m.text).slice(0, 300),
+                ts: m.timestamp || 0
+            });
+        }
+    });
+    recentHistory.sort((a, b) => a.ts - b.ts);
+    const historyPayload = recentHistory.slice(-20).map(({ sender, text }) => ({ sender, text }));
+
     try {
         const res = await fetch('/api/ai', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ prompt, usedToday })
+            body: JSON.stringify({ prompt, history: historyPayload, usedToday })
         });
         const data = await res.json().catch(() => ({}));
-        const replyText = data?.reply || 'AI abhi available nahi hai.';
+        const rawReply = data?.reply || 'AI अभी उपलब्ध नहीं है।';
+        const replyText = String(rawReply).replace(/[*#>`]+/g, '').trim();
 
         if (res.ok && data.ok) {
             incrementAIUsageCount();
