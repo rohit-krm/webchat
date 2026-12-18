@@ -1,9 +1,11 @@
 /**
- * storage.js — IndexedDB (20MB Cap, 7-Day Auto-Cleanup), Separate Multi-Image Copy (Max 6) & Downloads
+ * storage.js — IndexedDB (20MB Cap, 7-Day Cleanup, Per-Room Isolation),
+ *              Separate Multi-Image Copy (Max 6), Downloads & One-Time Drop Tokens
  */
-const MAX_FILE_SIZE = 1024 * 1024 * 1024; // 1 GB
-const MAX_CACHE_MEDIA_SIZE = 5 * 1024 * 1024; // 5 MB
-const MAX_DB_STORAGE = 20 * 1024 * 1024; // 20 MB
+const MAX_1TO1_FILE_SIZE = 1024 * 1024 * 1024; // 1 GB (1-to-1)
+const MAX_GROUP_FILE_SIZE = 10 * 1024 * 1024;  // 10 MB (Group > 2 people)
+const MAX_CACHE_MEDIA_SIZE = 5 * 1024 * 1024;  // 5 MB (IndexedDB cache cap per item)
+const MAX_DB_STORAGE = 20 * 1024 * 1024;       // 20 MB total DB cap
 const RETENTION_DAYS = 7;
 const MAX_MULTI_COPY_IMAGES = 6;
 
@@ -34,8 +36,8 @@ async function cleanupOldMessages() {
     const store = tx.objectStore("messages");
     const all = await new Promise(res => { store.getAll().onsuccess = e => res(e.target.result); });
 
-    let valid = [];
-    for (let msg of all) {
+    const valid = [];
+    for (const msg of all) {
         if (msg.timestamp < cutoff) {
             store.delete(msg.id);
         } else {
@@ -50,13 +52,14 @@ async function cleanupOldMessages() {
         store.delete(oldest.id);
         totalBytes -= (oldest.size || 200);
     }
-    updateStorageUI(totalBytes);
+}
+
+function getActivePartnerId() {
+    return (localStorage.getItem('zap_partner_id') || '').replace(/-r[a-z0-9]+$/, '');
 }
 
 async function saveMessageToDB(msgObj) {
-    if (!msgObj.chatId) {
-        msgObj.chatId = getActivePartnerId();
-    }
+    if (!msgObj.chatId) msgObj.chatId = getActivePartnerId();
     const totalSize = msgObj.size || msgObj.fileSize || 0;
     if ((msgObj.type === 'file' || msgObj.type === 'album') && totalSize > MAX_CACHE_MEDIA_SIZE) return;
     if (!db) return;
@@ -72,22 +75,15 @@ async function deleteMessageFromDB(id) {
     tx.oncomplete = () => cleanupOldMessages();
 }
 
-function getActivePartnerId() {
-    return (localStorage.getItem('zap_partner_id') || '').replace(/-r[a-z0-9]+$/, '');
-}
-
 async function loadMessagesFromDB(targetPeerId) {
     if (!db) return;
     const activePeer = (targetPeerId || getActivePartnerId() || '').replace(/-r[a-z0-9]+$/, '');
     const tx = db.transaction("messages", "readonly");
     const all = await new Promise(res => { tx.objectStore("messages").getAll().onsuccess = e => res(e.target.result); });
 
-    // Strictly show ONLY messages belonging to the currently active device (`chatId === activePeer`)
-    const filtered = activePeer
-        ? all.filter(m => m.chatId === activePeer)
-        : [];
-
+    const filtered = activePeer ? all.filter(m => m.chatId === activePeer) : [];
     filtered.sort((a, b) => a.timestamp - b.timestamp);
+
     const container = document.getElementById('messages-container');
     if (container) container.innerHTML = '';
     messageMap.clear();
@@ -108,10 +104,23 @@ async function getPendingOutgoingMessages(targetPeerId) {
         .sort((a, b) => a.timestamp - b.timestamp);
 }
 
-function updateStorageUI(bytes) {
-    const mb = (bytes / (1024 * 1024)).toFixed(2);
-    const usageEl = document.getElementById('storage-usage');
-    if (usageEl) usageEl.innerText = `${mb} MB / 20 MB`;
+// One-Time Drop Token Registry (prevents reusing an expired or already-used drop link)
+function getUsedDropTokens() {
+    try { return JSON.parse(localStorage.getItem('zap_used_drop_tokens') || '[]'); } catch (e) { return []; }
+}
+
+function markDropTokenUsed(token) {
+    if (!token) return;
+    const list = getUsedDropTokens();
+    if (!list.includes(token)) {
+        list.push(token);
+        if (list.length > 100) list.shift();
+        localStorage.setItem('zap_used_drop_tokens', JSON.stringify(list));
+    }
+}
+
+function isDropTokenUsed(token) {
+    return getUsedDropTokens().includes(token);
 }
 
 function formatSize(bytes) {
@@ -138,13 +147,11 @@ function convertBlobToPng(blob) {
 
 async function copyImagesSeparatelyToClipboard(blobs) {
     const pngBlobs = await Promise.all(blobs.map(b => convertBlobToPng(b)));
-
     if (pngBlobs.length === 1) {
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlobs[0] })]);
         showToast("Image copied");
         return;
     }
-
     try {
         const items = pngBlobs.map(png => new ClipboardItem({ 'image/png': png }));
         await navigator.clipboard.write(items);
@@ -152,9 +159,7 @@ async function copyImagesSeparatelyToClipboard(blobs) {
     } catch (multiErr) {
         for (let i = 0; i < pngBlobs.length; i++) {
             await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlobs[i] })]);
-            if (i < pngBlobs.length - 1) {
-                await new Promise(r => setTimeout(r, 140));
-            }
+            if (i < pngBlobs.length - 1) await new Promise(r => setTimeout(r, 140));
         }
         showToast(`${pngBlobs.length} images copied separately`);
     }

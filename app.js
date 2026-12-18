@@ -1,15 +1,24 @@
 /**
- * app.js — Single Clean QR, Clipboard Image Paste Tray, Chat UI & Multi-Select Controller
+ * app.js — Clean URL Router, Room Settings (1-to-1 / Group Max 10),
+ *          One-Time File Drop, QR/Share, Profile & Multi-Select UI Controller
  */
 const selectedIds = new Set();
-const pendingAttachments = []; // Holds pasted or selected files/images before sending with text
+const pendingAttachments = [];
 let activeReply = null;
 let contextTargetId = null;
 let typingTimeout = null;
 let deferredPrompt = null;
 let html5QrCode = null;
+let isDropModeActive = false;
+let dropParams = null;
 
-// Winner Attitude Identity
+function generateUniqueDeviceId() {
+    if (window.crypto?.randomUUID) {
+        return 'zap-' + window.crypto.randomUUID().replace(/-/g, '').slice(0, 16);
+    }
+    return 'zap-' + Math.random().toString(36).substring(2, 10) + Date.now().toString(36);
+}
+
 const titles = ["Apex", "Alpha", "Titan", "Prime", "Royal", "Elite", "Vortex", "Blaze", "Victor", "Zenith"];
 const ranks = ["King", "Boss", "Legend", "Champion", "Maverick", "Ace", "Chief", "Phantom", "Striker", "Conqueror"];
 
@@ -18,20 +27,8 @@ if (!myDeviceName) {
     myDeviceName = `${titles[Math.floor(Math.random() * titles.length)]}-${ranks[Math.floor(Math.random() * ranks.length)]}`;
     localStorage.setItem('zap_device_name', myDeviceName);
 }
-const deviceLabelEl = document.getElementById('my-device-label');
-if (deviceLabelEl) deviceLabelEl.innerText = myDeviceName;
-
-function generateUniqueDeviceId() {
-    if (window.crypto && typeof window.crypto.randomUUID === 'function') {
-        return 'zap-' + window.crypto.randomUUID().replace(/-/g, '').slice(0, 16);
-    }
-    const arr = new Uint32Array(2);
-    if (window.crypto && window.crypto.getRandomValues) {
-        window.crypto.getRandomValues(arr);
-        return 'zap-' + arr[0].toString(36) + arr[1].toString(36) + Date.now().toString(36);
-    }
-    return 'zap-' + Math.random().toString(36).substring(2, 10) + Date.now().toString(36);
-}
+let myAvatarData = localStorage.getItem('zap_my_dp') || '';
+let tempDraftDP = '';
 
 let myPeerId = (localStorage.getItem('zap_my_peer_id') || '').trim();
 if (!myPeerId || myPeerId.length < 10) {
@@ -39,9 +36,9 @@ if (!myPeerId || myPeerId.length < 10) {
     localStorage.setItem('zap_my_peer_id', myPeerId);
 }
 
-/**
- * TOAST & VIEWPORT LOCK
- */
+const labelEl = document.getElementById('my-device-label');
+if (labelEl) labelEl.innerText = myDeviceName;
+
 let toastTimer = null;
 function showToast(msg) {
     const el = document.getElementById('toast');
@@ -52,44 +49,38 @@ function showToast(msg) {
     toastTimer = setTimeout(() => el.classList.add('hidden'), 2600);
 }
 
+function setAppRoute(path) {
+    try {
+        if (window.location.pathname + window.location.search !== path) {
+            window.history.pushState({}, '', path);
+        }
+    } catch (e) {}
+}
+
 function syncAppHeight() {
     const shell = document.getElementById('app-shell');
     if (!shell) return;
     const vh = window.visualViewport ? window.visualViewport.height : window.innerHeight;
     shell.style.height = `${vh}px`;
     window.scrollTo(0, 0);
-
-    const container = document.getElementById('messages-container');
-    if (container) container.scrollTop = container.scrollHeight;
+    const c = document.getElementById('messages-container');
+    if (c) c.scrollTop = c.scrollHeight;
 }
-
 window.addEventListener('resize', syncAppHeight);
 window.addEventListener('orientationchange', () => setTimeout(syncAppHeight, 100));
-if (window.visualViewport) {
-    window.visualViewport.addEventListener('resize', syncAppHeight);
-}
+if (window.visualViewport) window.visualViewport.addEventListener('resize', syncAppHeight);
 
-/**
- * PWA INSTALL
- */
 if ('serviceWorker' in navigator) {
-    window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js').catch(() => {});
-    });
+    window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
 }
-
 window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
     deferredPrompt = e;
     document.getElementById('install-btn')?.classList.remove('hidden');
     document.getElementById('menu-install-btn')?.classList.remove('hidden');
 });
-
 async function installPWA() {
-    if (!deferredPrompt) {
-        showToast("Browser menu (⋮) -> Install app");
-        return;
-    }
+    if (!deferredPrompt) { showToast("Browser menu (⋮) -> Install app"); return; }
     deferredPrompt.prompt();
     const { outcome } = await deferredPrompt.userChoice;
     if (outcome === 'accepted') {
@@ -99,139 +90,9 @@ async function installPWA() {
     deferredPrompt = null;
 }
 
-/**
- * SINGLE CLEAN QR GENERATOR (Fixes double QR overlap)
- */
-function generateQR(text) {
-    const qrBox = document.getElementById('qrcode-container');
-    if (!qrBox) return;
-    const payload = (text || myPeerId || '').trim();
-    qrBox.innerHTML = '';
-
-    if (typeof window.QRCode !== 'undefined') {
-        try {
-            const tempDiv = document.createElement('div');
-            new window.QRCode(tempDiv, {
-                text: payload,
-                width: 200,
-                height: 200,
-                colorDark: "#000000",
-                colorLight: "#ffffff",
-                correctLevel: window.QRCode.CorrectLevel.M
-            });
-            const canvas = tempDiv.querySelector('canvas');
-            if (canvas) {
-                const cleanImg = document.createElement('img');
-                cleanImg.src = canvas.toDataURL('image/png');
-                cleanImg.width = 200;
-                cleanImg.height = 200;
-                cleanImg.alt = "QR";
-                qrBox.appendChild(cleanImg);
-                return;
-            }
-        } catch (e) {}
-    }
-
-    const fallbackImg = document.createElement('img');
-    fallbackImg.alt = "QR";
-    fallbackImg.width = 200;
-    fallbackImg.height = 200;
-    fallbackImg.src = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&margin=4&data=${encodeURIComponent(payload)}`;
-    qrBox.appendChild(fallbackImg);
-}
-
-function openQRModal() {
-    generateQR(myPeerId);
-    const menu = document.getElementById('dropdown-menu');
-    if (menu) menu.classList.add('hidden');
-    const dialog = document.getElementById('qr-dialog');
-    if (dialog) {
-        dialog.classList.remove('hidden');
-        dialog.style.display = 'flex';
-    }
-}
-
-function closeQRModal() {
-    const dialog = document.getElementById('qr-dialog');
-    if (dialog) {
-        dialog.style.display = 'none';
-        dialog.classList.add('hidden');
-    }
-}
-
-/**
- * CREATE ROOM & QR SCANNER
- */
-function proceedCreateRoom() {
-    // Rotate a fresh random room token for each new room
-    localStorage.setItem('zap_room_token', Math.random().toString(36).substring(2, 8));
-    localStorage.setItem('zap_paired', 'true');
-    showChatScreen();
-    openQRModal();
-    bootPeerNetwork(false);
-}
-
-function startCreateRoom() {
-    // Ask Secret PIN once per device (saved locally after Vercel env verification)
-    if (localStorage.getItem('zap_pin_verified') === 'true') {
-        proceedCreateRoom();
-        return;
-    }
-    const modal = document.getElementById('pin-modal');
-    const input = document.getElementById('secret-pin-input');
-    const errEl = document.getElementById('pin-error-msg');
-    if (errEl) errEl.classList.add('hidden');
-    if (input) input.value = '';
-    if (modal) modal.classList.remove('hidden');
-    setTimeout(() => input?.focus(), 80);
-}
-
-function closePinModal() {
-    document.getElementById('pin-modal')?.classList.add('hidden');
-}
-
-async function submitRoomPin() {
-    const input = document.getElementById('secret-pin-input');
-    const errEl = document.getElementById('pin-error-msg');
-    const btn = document.getElementById('pin-submit-btn');
-    const pin = (input?.value || '').trim();
-
-    if (!pin) {
-        if (errEl) { errEl.innerText = 'Please enter PIN'; errEl.classList.remove('hidden'); }
-        return;
-    }
-
-    if (btn) { btn.disabled = true; btn.innerText = '...'; }
-    if (errEl) errEl.classList.add('hidden');
-
-    try {
-        const res = await fetch('/api/verify-pin', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ pin })
-        });
-        const data = await res.json().catch(() => ({}));
-        if (res.ok && data.ok) {
-            localStorage.setItem('zap_pin_verified', 'true');
-            closePinModal();
-            showToast('Unlocked!');
-            proceedCreateRoom();
-        } else {
-            if (errEl) {
-                errEl.innerText = data.error || 'Incorrect PIN';
-                errEl.classList.remove('hidden');
-            }
-        }
-    } catch (e) {
-        if (errEl) {
-            errEl.innerText = 'Network error. Try again.';
-            errEl.classList.remove('hidden');
-        }
-    } finally {
-        if (btn) { btn.disabled = false; btn.innerText = 'Unlock'; }
-    }
-}
-
+// ==============================================================================
+// ROOM CREATION, SECRET PIN & URL SHARING
+// ==============================================================================
 function getCurrentRoomToken() {
     let token = localStorage.getItem('zap_room_token') || '';
     if (!token) {
@@ -241,1220 +102,824 @@ function getCurrentRoomToken() {
     return token;
 }
 
-async function copyRoomShareUrl() {
-    const baseUrl = window.location.origin + window.location.pathname;
+function buildRoomShareUrl() {
     const token = getCurrentRoomToken();
-    const shareUrl = `${baseUrl}?room=${encodeURIComponent(myPeerId)}&code=${token}`;
-    try {
-        await navigator.clipboard.writeText(shareUrl);
-        showToast('Room link copied!');
-    } catch (e) {
-        const ta = document.createElement('textarea');
-        ta.value = shareUrl;
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand('copy');
-        ta.remove();
-        showToast('Room link copied!');
+    return `${window.location.origin}/room/${encodeURIComponent(myPeerId)}?code=${token}&mode=${roomMode}`;
+}
+
+async function copyRoomShareUrl() {
+    const url = buildRoomShareUrl();
+    try { await navigator.clipboard.writeText(url); showToast('Room link copied!'); }
+    catch (e) { fallbackCopy(url, 'Room link copied!'); }
+}
+
+async function shareRoomShareUrl() {
+    const url = buildRoomShareUrl();
+    if (navigator.share) {
+        try { await navigator.share({ title: 'Join my Zap room', url }); return; } catch (e) {}
     }
+    copyRoomShareUrl();
+}
+
+function fallbackCopy(text, toastMsg) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    ta.remove();
+    showToast(toastMsg);
+}
+
+function proceedCreateRoom() {
+    const selectedMode = document.getElementById('home-room-mode')?.value || '1to1';
+    roomMode = selectedMode;
+    localStorage.setItem('zap_room_mode', roomMode);
+    localStorage.setItem('zap_room_token', Math.random().toString(36).substring(2, 8));
+    localStorage.setItem('zap_paired', 'true');
+    setAppRoute(`/room/${encodeURIComponent(myPeerId)}?mode=${roomMode}`);
+    showChatScreen();
+    updateRoomHeaderStatus();
+    openQRModal();
+    bootPeerNetwork(false);
+}
+
+function startCreateRoom() {
+    if (localStorage.getItem('zap_pin_verified') === 'true') { proceedCreateRoom(); return; }
+    document.getElementById('pin-error-msg')?.classList.add('hidden');
+    const inp = document.getElementById('secret-pin-input');
+    if (inp) inp.value = '';
+    document.getElementById('pin-modal')?.classList.remove('hidden');
+    setTimeout(() => inp?.focus(), 80);
+}
+
+function closePinModal() { document.getElementById('pin-modal')?.classList.add('hidden'); }
+
+async function submitRoomPin() {
+    const pin = (document.getElementById('secret-pin-input')?.value || '').trim();
+    const errEl = document.getElementById('pin-error-msg');
+    const btn = document.getElementById('pin-submit-btn');
+    if (!pin) { errEl.innerText = 'Enter PIN'; errEl.classList.remove('hidden'); return; }
+    btn.disabled = true; btn.innerText = '...'; errEl.classList.add('hidden');
+    try {
+        const res = await fetch('/api/verify-pin', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pin })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.ok) {
+            localStorage.setItem('zap_pin_verified', 'true');
+            closePinModal();
+            showToast('Unlocked!');
+            proceedCreateRoom();
+        } else {
+            errEl.innerText = data.error || 'Incorrect PIN';
+            errEl.classList.remove('hidden');
+        }
+    } catch (e) {
+        errEl.innerText = 'Network error. Try again.';
+        errEl.classList.remove('hidden');
+    } finally {
+        btn.disabled = false; btn.innerText = 'Unlock';
+    }
+}
+
+// ==============================================================================
+// ROOM SETTINGS (Switch 1-to-1 <-> Group Max 10 + Create One-Time Drop Link)
+// ==============================================================================
+function openRoomSettingsModal() {
+    document.getElementById('dropdown-menu')?.classList.add('hidden');
+    const sel = document.getElementById('settings-room-mode');
+    if (sel) sel.value = roomMode;
+    document.getElementById('drop-link-result')?.classList.add('hidden');
+    document.getElementById('room-settings-modal')?.classList.remove('hidden');
+}
+
+function closeRoomSettingsModal() {
+    document.getElementById('room-settings-modal')?.classList.add('hidden');
+}
+
+function saveRoomModeSetting() {
+    const sel = document.getElementById('settings-room-mode');
+    if (!sel) return;
+    roomMode = sel.value;
+    localStorage.setItem('zap_room_mode', roomMode);
+    updateRoomHeaderStatus();
+    showToast(roomMode === 'group' ? 'Group Mode active (Max 10, 10 MB files)' : '1-to-1 Mode active (1 GB files)');
+}
+
+function generateOneTimeDropLink() {
+    const mins = Number(document.getElementById('drop-expiry-select')?.value || 15);
+    const maxMB = Number(document.getElementById('drop-size-select')?.value || 10);
+    const token = Math.random().toString(36).substring(2, 10);
+    const exp = Date.now() + mins * 60 * 1000;
+    const dropUrl = `${window.location.origin}/drop/${encodeURIComponent(myPeerId)}?t=${token}&exp=${exp}&max=${maxMB}`;
+
+    const out = document.getElementById('drop-link-input');
+    if (out) out.value = dropUrl;
+    document.getElementById('drop-link-result')?.classList.remove('hidden');
+    navigator.clipboard?.writeText(dropUrl).then(() => showToast('One-time drop link copied!')).catch(() => {});
+}
+
+function copyDropLinkInput() {
+    const val = document.getElementById('drop-link-input')?.value;
+    if (val) navigator.clipboard?.writeText(val).then(() => showToast('Drop link copied!')).catch(() => fallbackCopy(val, 'Drop link copied!'));
+}
+
+// ==============================================================================
+// ANONYMOUS ONE-TIME FILE DROP PAGE (/drop/:hostId)
+// ==============================================================================
+function enterDropUploadMode(hostId, token, exp, maxMB) {
+    isDropModeActive = true;
+    dropParams = { hostId, token, exp, maxMB };
+    document.getElementById('home-screen').style.display = 'none';
+    document.getElementById('chat-screen').style.display = 'none';
+    document.getElementById('drop-page').classList.remove('hidden');
+    document.getElementById('drop-max-label').innerText = `Max ${maxMB} MB • One-time secure upload`;
+
+    const tick = () => {
+        const left = Math.max(0, Math.floor((exp - Date.now()) / 1000));
+        if (left <= 0) {
+            document.getElementById('drop-timer-label').innerText = 'Expired';
+            document.getElementById('drop-send-btn').disabled = true;
+            return;
+        }
+        const m = String(Math.floor(left / 60)).padStart(2, '0');
+        const s = String(left % 60).padStart(2, '0');
+        document.getElementById('drop-timer-label').innerText = `Expires in ${m}:${s}`;
+    };
+    tick();
+    setInterval(tick, 1000);
+    bootPeerNetwork(false);
+}
+
+let activeDropConn = null;
+function connectForFileDrop() {
+    if (!peer || !dropParams) return;
+    document.getElementById('drop-status-text').innerText = 'Connecting to room host...';
+    activeDropConn = peer.connect(dropParams.hostId, {
+        reliable: true,
+        metadata: { purpose: 'file-drop', token: dropParams.token, exp: dropParams.exp, maxMB: dropParams.maxMB }
+    });
+    activeDropConn.on('open', () => {
+        document.getElementById('drop-status-text').innerText = 'Ready to send securely';
+        document.getElementById('drop-send-btn').disabled = false;
+    });
+    activeDropConn.on('data', (data) => {
+        if (data.type === 'drop-error') {
+            document.getElementById('drop-status-text').innerText = data.error;
+            document.getElementById('drop-send-btn').disabled = true;
+        } else if (data.type === 'drop-done') {
+            document.getElementById('drop-status-text').innerText = 'File delivered! Link is now closed.';
+            document.getElementById('drop-send-btn').disabled = true;
+            showToast('Sent successfully!');
+        }
+    });
+}
+
+async function submitDropFile() {
+    const file = document.getElementById('drop-file-input')?.files?.[0];
+    if (!file || !activeDropConn?.open) { showToast('Select a file first'); return; }
+    if (file.size > dropParams.maxMB * 1024 * 1024) { showToast(`File exceeds ${dropParams.maxMB} MB`); return; }
+
+    const senderName = (document.getElementById('drop-sender-name')?.value || '').trim() || 'Guest';
+    const note = (document.getElementById('drop-note-input')?.value || '').trim();
+    document.getElementById('drop-send-btn').disabled = true;
+    document.getElementById('drop-status-text').innerText = 'Sending...';
+
+    activeDropConn.send({ type: 'drop-start', name: file.name, fileSize: file.size, mimeType: file.type, senderName, note });
+    let offset = 0;
+    while (offset < file.size) {
+        const buffer = await file.slice(offset, offset + CHUNK_SIZE).arrayBuffer();
+        activeDropConn.send({ type: 'drop-chunk', chunk: buffer });
+        offset += buffer.byteLength;
+    }
+    activeDropConn.send({ type: 'drop-end' });
+}
+
+// ==============================================================================
+// QR GENERATOR & SCANNER
+// ==============================================================================
+function generateQR(text) {
+    const qrBox = document.getElementById('qrcode-container');
+    if (!qrBox) return;
+    const payload = (text || myPeerId || '').trim();
+    qrBox.innerHTML = '';
+    if (typeof window.QRCode !== 'undefined') {
+        try {
+            const temp = document.createElement('div');
+            new window.QRCode(temp, { text: payload, width: 200, height: 200, colorDark: "#000000", colorLight: "#ffffff", correctLevel: window.QRCode.CorrectLevel.M });
+            const canvas = temp.querySelector('canvas');
+            if (canvas) {
+                const img = document.createElement('img');
+                img.src = canvas.toDataURL('image/png');
+                img.width = 200; img.height = 200;
+                qrBox.appendChild(img);
+                return;
+            }
+        } catch (e) {}
+    }
+    const img = document.createElement('img');
+    img.width = 200; img.height = 200;
+    img.src = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&margin=4&data=${encodeURIComponent(payload)}`;
+    qrBox.appendChild(img);
+}
+
+function openQRModal() {
+    generateQR(myPeerId);
+    document.getElementById('dropdown-menu')?.classList.add('hidden');
+    const dialog = document.getElementById('qr-dialog');
+    if (dialog) { dialog.classList.remove('hidden'); dialog.style.display = 'flex'; }
+}
+
+function closeQRModal() {
+    const dialog = document.getElementById('qr-dialog');
+    if (dialog) { dialog.style.display = 'none'; dialog.classList.add('hidden'); }
 }
 
 async function startScanQR() {
     const modal = document.getElementById('scanner-modal');
     const statusEl = document.getElementById('scanner-status');
-    modal.style.display = 'flex';
-    statusEl.innerText = 'Starting camera...';
-
+    modal.style.display = 'flex'; statusEl.innerText = 'Starting camera...';
     try {
-        if (typeof Html5Qrcode === 'undefined') {
-            throw new Error("Scanner library loading");
-        }
-        if (html5QrCode) {
-            try { await html5QrCode.stop(); } catch (e) {}
-            html5QrCode.clear();
-        }
-
-        html5QrCode = new Html5Qrcode("qr-reader", {
-            formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE],
-            verbose: false
-        });
-
-        const onScanSuccess = (decodedText) => {
-            const cleanId = decodedText.trim();
+        if (typeof Html5Qrcode === 'undefined') throw new Error("Scanner loading");
+        if (html5QrCode) { try { await html5QrCode.stop(); } catch (e) {} html5QrCode.clear(); }
+        html5QrCode = new Html5Qrcode("qr-reader", { formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE], verbose: false });
+        const onSuccess = (decoded) => {
+            const cleanId = decoded.trim();
             if (!cleanId.startsWith('zap-') || cleanId === myPeerId) return;
             stopScanQR();
             localStorage.setItem('zap_paired', 'true');
             localStorage.setItem('zap_partner_id', cleanId);
+            setAppRoute(`/room/${encodeURIComponent(cleanId)}`);
             showChatScreen();
-            setStatus('Pairing instantly...', 'yellow');
+            loadMessagesFromDB(cleanId);
+            setStatus('Pairing...', 'yellow', false);
             bootPeerNetwork(false);
         };
-
-        const config = {
-            fps: 15,
-            qrbox: (w, h) => {
-                const size = Math.floor(Math.min(w, h) * 0.72);
-                return { width: Math.max(180, size), height: Math.max(180, size) };
-            }
-        };
-
-        try {
-            await html5QrCode.start({ facingMode: "environment" }, config, onScanSuccess, () => {});
-            statusEl.innerText = '';
-        } catch (envErr) {
-            const cameras = await Html5Qrcode.getCameras();
-            if (!cameras || cameras.length === 0) throw new Error("No camera found");
-            const backCam = cameras.find(c => /back|rear|environment/i.test(c.label)) || cameras[cameras.length - 1];
-            await html5QrCode.start(backCam.id, config, onScanSuccess, () => {});
-            statusEl.innerText = '';
+        const cfg = { fps: 15, qrbox: (w, h) => ({ width: Math.max(180, Math.floor(Math.min(w, h) * 0.72)), height: Math.max(180, Math.floor(Math.min(w, h) * 0.72)) }) };
+        try { await html5QrCode.start({ facingMode: "environment" }, cfg, onSuccess, () => {}); }
+        catch (e) {
+            const cams = await Html5Qrcode.getCameras();
+            if (!cams?.length) throw new Error("No camera");
+            await html5QrCode.start((cams.find(c => /back|rear|env/i.test(c.label)) || cams[cams.length - 1]).id, cfg, onSuccess, () => {});
         }
-    } catch (err) {
         statusEl.innerText = '';
-        showToast("Camera permission denied");
-        stopScanQR();
-    }
+    } catch (e) { showToast("Camera permission denied"); stopScanQR(); }
 }
 
 async function stopScanQR() {
-    const modal = document.getElementById('scanner-modal');
-    if (modal) modal.style.display = 'none';
-    if (html5QrCode) {
-        try {
-            await html5QrCode.stop();
-            html5QrCode.clear();
-        } catch (e) {}
-    }
+    document.getElementById('scanner-modal').style.display = 'none';
+    if (html5QrCode) { try { await html5QrCode.stop(); html5QrCode.clear(); } catch (e) {} }
 }
 
-/**
- * CLIPBOARD PASTE HANDLER (Ctrl+V / Paste attaches images directly into Attachment Tray)
- */
+// ==============================================================================
+// CLIPBOARD PASTE & ATTACHMENT TRAY
+// ==============================================================================
 document.addEventListener('paste', (e) => {
-    const chatScreen = document.getElementById('chat-screen');
-    if (!chatScreen || chatScreen.style.display === 'none') return;
-
+    if (document.getElementById('chat-screen')?.style.display === 'none') return;
     const cd = e.clipboardData || window.clipboardData;
     if (!cd) return;
-
-    const pastedFiles = [];
-
-    if (cd.files && cd.files.length > 0) {
-        for (const f of cd.files) {
-            pastedFiles.push(f);
-        }
-    } else if (cd.items && cd.items.length > 0) {
+    const pasted = [];
+    if (cd.files?.length) for (const f of cd.files) pasted.push(f);
+    else if (cd.items?.length) {
         for (let i = 0; i < cd.items.length; i++) {
-            const item = cd.items[i];
-            if (item.kind === 'file') {
-                const blob = item.getAsFile();
-                if (blob) {
-                    const ext = (blob.type.split('/')[1] || 'png').replace('jpeg', 'jpg');
-                    const namedFile = new File([blob], `pasted_${Date.now()}_${i}.${ext}`, { type: blob.type });
-                    pastedFiles.push(namedFile);
-                }
+            if (cd.items[i].kind === 'file') {
+                const blob = cd.items[i].getAsFile();
+                if (blob) pasted.push(new File([blob], `pasted_${Date.now()}_${i}.${(blob.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`, { type: blob.type }));
             }
         }
     }
-
-    if (pastedFiles.length > 0) {
-        e.preventDefault();
-        addFilesToAttachmentTray(pastedFiles);
-        document.getElementById('msg-input')?.focus();
-    }
+    if (pasted.length) { e.preventDefault(); addFilesToAttachmentTray(pasted); document.getElementById('msg-input')?.focus(); }
 });
 
-/**
- * WHATSAPP-STYLE PENDING ATTACHMENT TRAY (Preview, Add "+", Remove "x", Send with Caption)
- */
 function addFilesToAttachmentTray(files) {
+    const limit = getActiveMaxFileSize();
     let added = 0;
-    files.forEach(file => {
-        if (file.size > MAX_FILE_SIZE) {
-            showToast(`${file.name} exceeds 1 GB`);
-            return;
-        }
-        pendingAttachments.push(file);
-        added++;
+    files.forEach(f => {
+        if (f.size > limit) { showToast(`${f.name}: Max ${formatSize(limit)}`); return; }
+        pendingAttachments.push(f); added++;
     });
-
-    if (added > 0) {
-        renderAttachmentTray();
-        showToast(`${added} attached — add text & send`);
-    }
+    if (added) { renderAttachmentTray(); showToast(`${added} attached`); }
 }
 
-function removePendingAttachment(index) {
-    pendingAttachments.splice(index, 1);
-    renderAttachmentTray();
-}
-
-function clearPendingAttachments() {
-    pendingAttachments.length = 0;
-    renderAttachmentTray();
-}
+function removePendingAttachment(i) { pendingAttachments.splice(i, 1); renderAttachmentTray(); }
+function clearPendingAttachments() { pendingAttachments.length = 0; renderAttachmentTray(); }
 
 function renderAttachmentTray() {
-    const tray = document.getElementById('attachment-tray');
-    const strip = document.getElementById('attachment-preview-strip');
-    const label = document.getElementById('attachment-count-label');
+    const tray = document.getElementById('attachment-tray'), strip = document.getElementById('attachment-preview-strip');
     if (!tray || !strip) return;
-
-    if (pendingAttachments.length === 0) {
-        tray.classList.add('hidden');
-        strip.innerHTML = '';
-        return;
-    }
-
+    if (!pendingAttachments.length) { tray.classList.add('hidden'); strip.innerHTML = ''; return; }
     tray.classList.remove('hidden');
-    label.innerText = `${pendingAttachments.length} attached`;
+    document.getElementById('attachment-count-label').innerText = `${pendingAttachments.length} attached`;
     strip.innerHTML = '';
-
-    pendingAttachments.forEach((file, idx) => {
+    pendingAttachments.forEach((f, idx) => {
         const card = document.createElement('div');
         card.className = 'relative w-14 h-14 rounded-xl overflow-hidden bg-slate-800 border border-white/15 shrink-0 flex items-center justify-center';
-
-        if (file.type && file.type.startsWith('image/')) {
-            const url = URL.createObjectURL(file);
-            card.innerHTML = `<img src="${url}" class="w-full h-full object-cover" style="object-position: center 15%;">`;
-        } else {
-            const ext = (file.name.split('.').pop() || 'FILE').toUpperCase().slice(0, 4);
-            card.innerHTML = `<span class="text-[10px] font-bold text-emerald-300">${escapeHTML(ext)}</span>`;
-        }
-
-        const delBtn = document.createElement('button');
-        delBtn.type = 'button';
-        delBtn.className = 'absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/80 text-white text-[9px] flex items-center justify-center hover:bg-red-600';
-        delBtn.innerHTML = '<i class="fa-solid fa-xmark"></i>';
-        delBtn.onclick = () => removePendingAttachment(idx);
-
-        card.appendChild(delBtn);
-        strip.appendChild(card);
-    });
-
-    // "+" Add more button right inside the tray
-    const addMore = document.createElement('button');
-    addMore.type = 'button';
-    addMore.title = 'Add more';
-    addMore.className = 'w-14 h-14 rounded-xl border border-dashed border-white/30 hover:border-emerald-400 text-slate-300 hover:text-emerald-300 shrink-0 flex items-center justify-center transition';
-    addMore.innerHTML = '<i class="fa-solid fa-plus text-base"></i>';
-    addMore.onclick = () => document.getElementById('file-input').click();
-    strip.appendChild(addMore);
-}
-
-/**
- * INIT ON PAGE LOAD
- */
-window.addEventListener('DOMContentLoaded', async () => {
-    syncAppHeight();
-    await initDB();
-    const isPaired = localStorage.getItem('zap_paired');
-    const savedPeerName = localStorage.getItem('zap_peer_name');
-
-    // Auto-join room from shareable URL (?room=zap-...) without asking for PIN
-    const urlParams = new URLSearchParams(window.location.search);
-    const roomFromUrl = (urlParams.get('room') || '').trim();
-    if (roomFromUrl && roomFromUrl.startsWith('zap-') && roomFromUrl !== myPeerId) {
-        localStorage.setItem('zap_partner_id', roomFromUrl);
-        localStorage.setItem('zap_paired', 'true');
-        window.history.replaceState({}, document.title, window.location.pathname);
-        showChatScreen();
-        await loadMessagesFromDB(roomFromUrl);
-        setStatus('Joining room...', 'yellow', false);
-        bootPeerNetwork(false);
-        return;
-    }
-
-    const pinnedId = getPinnedPeerId();
-    if (pinnedId) {
-        const pinnedEntry = getConnectionHistory().find(i => i.peerId === pinnedId);
-        if (pinnedEntry) {
-            localStorage.setItem('zap_partner_id', pinnedEntry.peerId);
-            localStorage.setItem('zap_peer_name', pinnedEntry.name);
-            localStorage.setItem('zap_paired', 'true');
-            if (pinnedEntry.avatar) localStorage.setItem('zap_peer_dp', pinnedEntry.avatar);
-        }
-    }
-
-    if (localStorage.getItem('zap_paired') === 'true') {
-        showChatScreen();
-        const curName = localStorage.getItem('zap_peer_name');
-        if (curName) document.getElementById('peer-name-display').innerText = curName;
-        const savedPeerDP = localStorage.getItem('zap_peer_dp') || '';
-        if (typeof updatePeerAvatarUI === 'function') updatePeerAvatarUI(savedPeerDP);
-        await loadMessagesFromDB();
-        bootPeerNetwork(false);
-    }
-});
-
-window.addEventListener('beforeunload', () => {
-    if (conn) conn.close();
-    if (peer) peer.destroy();
-});
-
-/**
- * TEXT INPUT & UNIFIED SEND (Sends Attachments + Caption together, or Text alone)
- */
-function autoResizeTextarea(el) {
-    el.style.height = 'auto';
-    el.style.height = Math.min(el.scrollHeight, 96) + 'px';
-}
-
-let lastTypingSent = 0;
-function handleInputTyping(el) {
-    autoResizeTextarea(el);
-    if (!conn || !conn.open) return;
-    const now = Date.now();
-    if (now - lastTypingSent > 1500) {
-        lastTypingSent = now;
-        conn.send({ type: 'typing', isTyping: true });
-        clearTimeout(typingTimeout);
-        typingTimeout = setTimeout(() => {
-            if (conn && conn.open) conn.send({ type: 'typing', isTyping: false });
-        }, 2000);
-    }
-}
-
-async function sendText() {
-    if (typeof isListening !== 'undefined' && isListening && recognition) recognition.stop();
-
-    const input = document.getElementById('msg-input');
-    const text = input.value.trim();
-
-    // Case 1: Pending images/files are attached -> send or queue them with text as caption
-    if (pendingAttachments.length > 0) {
-        const filesToSend = [...pendingAttachments];
-        clearPendingAttachments();
-
-        input.value = '';
-        input.style.height = 'auto';
-        const replySnapshot = activeReply;
-        cancelReply();
-
-        if (conn && conn.open) conn.send({ type: 'typing', isTyping: false });
-        await sendFileBatch(filesToSend, text, replySnapshot);
-        return;
-    }
-
-    // Case 2: Text-only message
-    if (!text) return;
-
-    const msgObj = {
-        id: Date.now() + '-' + Math.random().toString(36).substr(2, 5),
-        chatId: getActivePartnerId(),
-        sender: 'me',
-        type: 'text',
-        text: text,
-        replyTo: activeReply,
-        delivered: false,
-        timestamp: Date.now(),
-        size: text.length * 2
-    };
-
-    input.value = '';
-    input.style.height = 'auto';
-    input.focus();
-    cancelReply();
-
-    messageMap.set(msgObj.id, msgObj);
-    renderMessage(msgObj, true);
-    await saveMessageToDB(msgObj);
-
-    if (conn && conn.open) {
-        conn.send({ type: 'typing', isTyping: false });
-        conn.send({
-            type: 'text',
-            id: msgObj.id,
-            text: text,
-            replyTo: msgObj.replyTo,
-            timestamp: msgObj.timestamp
-        });
-    } else {
-        showToast("Saved to queue • Sends when online");
-    }
-}
-
-/**
- * MULTI-SELECT: HOLD (Mobile), CTRL+CLICK / RIGHT-CLICK (Laptop)
- */
-function attachInteractionHandlers(el, msgId) {
-    let pressTimer = null;
-    let moved = false;
-
-    const start = (e) => {
-        if (e.target.closest('a, button, video')) return;
-        if (e.button && e.button !== 0) return;
-        moved = false;
-        pressTimer = setTimeout(() => {
-            if (!moved) {
-                if (navigator.vibrate) navigator.vibrate(25);
-                toggleSelectMessage(msgId);
-            }
-        }, 420);
-    };
-
-    const cancel = () => clearTimeout(pressTimer);
-    const move = () => { moved = true; clearTimeout(pressTimer); };
-
-    el.addEventListener('touchstart', start, { passive: true });
-    el.addEventListener('touchend', cancel);
-    el.addEventListener('touchmove', move, { passive: true });
-    el.addEventListener('mousedown', start);
-    el.addEventListener('mouseup', cancel);
-    el.addEventListener('mouseleave', cancel);
-
-    el.addEventListener('click', (e) => {
-        if (e.ctrlKey || e.metaKey || selectedIds.size > 0) {
-            e.preventDefault();
-            e.stopPropagation();
-            toggleSelectMessage(msgId);
-        }
-    });
-
-    el.addEventListener('contextmenu', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        openContextMenu(e.clientX, e.clientY, msgId);
+        card.innerHTML = f.type?.startsWith('image/')
+            ? `<img src="${URL.createObjectURL(f)}" class="w-full h-full object-cover" style="object-position:center 15%">`
+            : `<span class="text-[10px] font-bold text-emerald-300">${escapeHTML((f.name.split('.').pop() || 'FILE').toUpperCase().slice(0, 4))}</span>`;
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/80 text-white text-[9px] flex items-center justify-center hover:bg-rose-600';
+        del.innerHTML = '<i class="fa-solid fa-xmark"></i>';
+        del.onclick = () => removePendingAttachment(idx);
+        card.appendChild(del); strip.appendChild(card);
     });
 }
 
-function openContextMenu(x, y, msgId) {
-    contextTargetId = msgId;
-    const msg = messageMap.get(msgId);
-    const menu = document.getElementById('context-menu');
-    const copyBtn = document.getElementById('ctx-copy-btn');
-    const dlBtn = document.getElementById('ctx-download-btn');
+// ==============================================================================
+// CAMERA / GALLERY QUICK PICKER
+// ==============================================================================
+function openCameraOrGallery() { document.getElementById('media-picker-sheet')?.classList.remove('hidden'); }
+function closeCameraOrGallery() { document.getElementById('media-picker-sheet')?.classList.add('hidden'); }
+function pickFromGallery() { closeCameraOrGallery(); document.getElementById('gallery-input')?.click(); }
+function pickFromCamera() { closeCameraOrGallery(); document.getElementById('camera-input')?.click(); }
 
-    const isMedia = msg && (msg.type === 'file' || msg.type === 'album');
-    const isPdfOrDoc = msg && msg.type === 'file' && (!msg.mimeType || !msg.mimeType.startsWith('image/'));
-
-    copyBtn.style.display = isPdfOrDoc ? 'none' : 'flex';
-    dlBtn.style.display = isMedia ? 'flex' : 'none';
-
-    menu.classList.remove('hidden');
-    const rect = menu.getBoundingClientRect();
-    const left = Math.min(x, window.innerWidth - rect.width - 10);
-    const top = Math.min(y, window.innerHeight - rect.height - 10);
-    menu.style.left = `${Math.max(8, left)}px`;
-    menu.style.top = `${Math.max(8, top)}px`;
-}
-
-function closeContextMenu() {
-    document.getElementById('context-menu')?.classList.add('hidden');
-}
-
-function ctxAction(action) {
-    const id = contextTargetId;
-    closeContextMenu();
-    if (!id) return;
-
-    if (action === 'select') {
-        toggleSelectMessage(id);
-    } else if (action === 'copy') {
-        selectedIds.clear();
-        selectedIds.add(id);
-        copySelectedItems();
-    } else if (action === 'download') {
-        selectedIds.clear();
-        selectedIds.add(id);
-        downloadSelectedMedia();
-    } else if (action === 'reply') {
-        selectedIds.clear();
-        selectedIds.add(id);
-        replySelected();
-    } else if (action === 'delete') {
-        removeMessageLocal(id, true);
-    }
-}
-
-function toggleSelectMessage(msgId) {
-    const rowEl = document.getElementById(`msg-${msgId}`);
-    if (!rowEl) return;
-
-    if (selectedIds.has(msgId)) {
-        selectedIds.delete(msgId);
-        rowEl.classList.remove('msg-selected', 'msg-row-selected');
-    } else {
-        selectedIds.add(msgId);
-        rowEl.classList.add('msg-selected', 'msg-row-selected');
-    }
-    updateSelectionHeader();
-}
-
-function exitSelectionMode() {
-    selectedIds.forEach(id => {
-        const rowEl = document.getElementById(`msg-${id}`);
-        if (rowEl) rowEl.classList.remove('msg-selected', 'msg-row-selected');
-    });
-    selectedIds.clear();
-    updateSelectionHeader();
-}
-
-function updateSelectionHeader() {
-    const normalHeader = document.getElementById('normal-header');
-    const selHeader = document.getElementById('selection-header');
-
-    if (selectedIds.size === 0) {
-        selHeader.classList.add('hidden');
-        normalHeader.classList.remove('hidden');
-        return;
-    }
-
-    normalHeader.classList.add('hidden');
-    selHeader.classList.remove('hidden');
-    document.getElementById('selected-count').innerText = selectedIds.size;
-
-    const single = selectedIds.size === 1;
-    document.getElementById('sel-reply-btn').style.display = single ? 'flex' : 'none';
-    document.getElementById('quick-reactions').style.display = single ? 'flex' : 'none';
-
-    let hasDownloadable = false;
-    let hasCopyable = false;
-    selectedIds.forEach(id => {
-        const m = messageMap.get(id);
-        if (!m) return;
-        if (m.type === 'file' || m.type === 'album') hasDownloadable = true;
-        if (m.type === 'text' || m.type === 'album' || (m.type === 'file' && m.mimeType && m.mimeType.startsWith('image/'))) {
-            hasCopyable = true;
-        }
-    });
-    document.getElementById('sel-download-btn').style.display = hasDownloadable ? 'flex' : 'none';
-    document.getElementById('sel-copy-btn').style.display = hasCopyable ? 'flex' : 'none';
-}
-
-async function copySelectedItems() {
-    if (selectedIds.size === 0) return;
-
-    const selectedMsgs = Array.from(selectedIds)
-        .map(id => messageMap.get(id))
-        .filter(Boolean)
-        .sort((a, b) => a.timestamp - b.timestamp);
-
-    const imageBlobs = [];
-    selectedMsgs.forEach(m => {
-        if (m.type === 'file' && m.mimeType && m.mimeType.startsWith('image/') && m.blob) {
-            imageBlobs.push(m.blob);
-        } else if (m.type === 'album' && Array.isArray(m.items)) {
-            m.items.forEach(item => {
-                if (item.blob) imageBlobs.push(item.blob);
-            });
-        }
-    });
-
-    const textMsgs = selectedMsgs.filter(m => m.type === 'text' || m.caption);
-
-    try {
-        if (imageBlobs.length > 0 && navigator.clipboard && window.ClipboardItem) {
-            const limitedBlobs = imageBlobs.slice(0, MAX_MULTI_COPY_IMAGES);
-            if (imageBlobs.length > MAX_MULTI_COPY_IMAGES) {
-                showToast(`Copying first ${MAX_MULTI_COPY_IMAGES} images`);
-            }
-            await copyImagesSeparatelyToClipboard(limitedBlobs);
-        } else if (textMsgs.length > 0) {
-            const combinedText = textMsgs.map(m => m.type === 'text' ? m.text : m.caption).join("\n");
-            await navigator.clipboard.writeText(combinedText);
-            showToast(textMsgs.length > 1 ? `${textMsgs.length} messages copied` : "Copied");
-        } else {
-            showToast("Use Download for files");
-        }
-    } catch (err) {
-        showToast("Clipboard blocked by browser");
-    }
-
-    exitSelectionMode();
-}
-
-function downloadSelectedMedia() {
-    let delay = 0;
-    selectedIds.forEach(id => {
-        const m = messageMap.get(id);
-        if (!m) return;
-        if (m.type === 'file' && m.blob) {
-            setTimeout(() => triggerBlobDownload(m.blob, m.fileName), delay);
-            delay += 180;
-        } else if (m.type === 'album' && Array.isArray(m.items)) {
-            m.items.forEach(item => {
-                if (item.blob) {
-                    setTimeout(() => triggerBlobDownload(item.blob, item.fileName), delay);
-                    delay += 180;
-                }
-            });
-        }
-    });
-    exitSelectionMode();
-}
-
-function deleteSelectedItems() {
-    const ids = Array.from(selectedIds);
-    exitSelectionMode();
-    ids.forEach(id => removeMessageLocal(id, true));
-}
-
-function removeMessageLocal(id, broadcast) {
-    messageMap.delete(id);
-    deleteMessageFromDB(id);
-    const el = document.getElementById(`msg-${id}`);
-    if (el) el.remove();
-    if (broadcast && conn && conn.open) {
-        conn.send({ type: 'delete', id });
-    }
-}
-
-/**
- * REPLY & REACTIONS
- */
-function replySelected() {
-    if (selectedIds.size !== 1) return;
-    const id = Array.from(selectedIds)[0];
-    const msg = messageMap.get(id);
-    exitSelectionMode();
-    if (!msg) return;
-
-    const senderName = msg.sender === 'me' ? 'You' : (document.getElementById('peer-name-display').innerText || 'Partner');
-    let preview = '';
-    if (msg.type === 'text') preview = msg.text;
-    else if (msg.type === 'album') preview = msg.caption || `🖼️ ${msg.items.length} Photos`;
-    else {
-        const ext = (msg.fileName.split('.').pop() || 'FILE').toUpperCase();
-        preview = msg.caption || (msg.mimeType && msg.mimeType.startsWith('image/') ? '🖼️ Photo' : `📄 ${ext}`);
-    }
-
-    activeReply = { id: msg.id, senderName, preview };
-    document.getElementById('reply-sender').innerText = senderName;
-    document.getElementById('reply-preview').innerText = preview;
-    document.getElementById('reply-bar').classList.remove('hidden');
-    document.getElementById('msg-input').focus();
-}
-
-function cancelReply() {
-    activeReply = null;
-    document.getElementById('reply-bar').classList.add('hidden');
-}
-
-function sendReaction(emoji) {
-    if (selectedIds.size !== 1) return;
-    const id = Array.from(selectedIds)[0];
-    exitSelectionMode();
-    applyReactionLocal(id, emoji, true);
-}
-
-async function applyReactionLocal(id, emoji, broadcast) {
-    const msg = messageMap.get(id);
-    if (!msg) return;
-    msg.reaction = (msg.reaction === emoji) ? '' : emoji;
-    await saveMessageToDB(msg);
-
-    const badge = document.getElementById(`react-${id}`);
-    if (badge) {
-        if (msg.reaction) {
-            badge.innerText = msg.reaction;
-            badge.classList.remove('hidden');
-        } else {
-            badge.classList.add('hidden');
-        }
-    }
-
-    if (broadcast && conn && conn.open) {
-        conn.send({ type: 'reaction', id, emoji });
-    }
-}
-
-/**
- * RENDER MESSAGE BUBBLES
- */
-function renderMessage(msg, animateAndScroll) {
-    const container = document.getElementById('messages-container');
-    if (!container) return;
-
-    const isMe = msg.sender === 'me';
-    const timeStr = new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-
-    const wrapper = document.createElement('div');
-    wrapper.id = `msg-${msg.id}`;
-    wrapper.className = `flex ${isMe ? 'justify-end' : 'justify-start'} p-0.5 transition-colors ${animateAndScroll ? 'msg-animate' : ''}`;
-
-    const isMediaCard = (msg.type === 'album') || (msg.type === 'file' && msg.mimeType && (msg.mimeType.startsWith('image/') || msg.mimeType.startsWith('video/')));
-
-    const bubble = document.createElement('div');
-    bubble.className = `bubble-card max-w-[85%] rounded-2xl ${isMediaCard ? 'p-1.5' : 'px-3 py-2'} shadow-sm text-[14.5px] relative transition-colors ${
-        isMe ? 'bubble-out-plush rounded-tr-sm' : 'bubble-in-plush rounded-tl-sm'
-    }`;
-
-    let replyHTML = '';
-    if (msg.replyTo) {
-        replyHTML = `
-            <div class="mb-1.5 px-2.5 py-1 rounded-lg bg-black/5 border-l-4 border-emerald-600 text-xs">
-                <div class="font-bold text-emerald-700 text-[10.5px]">${escapeHTML(msg.replyTo.senderName)}</div>
-                <div class="text-slate-600 truncate">${escapeHTML(msg.replyTo.preview)}</div>
-            </div>
-        `;
-    }
-
-    const tickClass = msg.delivered ? 'fa-solid fa-check-double text-sky-500 text-[10px]' : 'fa-solid fa-check text-slate-400 text-[10px]';
-    const reactionHTML = `
-        <span id="react-${msg.id}" class="${msg.reaction ? '' : 'hidden'} absolute -bottom-2.5 ${isMe ? 'left-2' : 'right-2'} bg-white border border-slate-200 shadow-sm rounded-full px-1.5 py-0.5 text-xs leading-none z-10">
-            ${msg.reaction || ''}
-        </span>
-    `;
-
-    if (msg.type === 'text') {
-        bubble.innerHTML = `
-            ${replyHTML}
-            <p class="whitespace-pre-wrap break-words leading-snug">${linkifyHTML(msg.text)}</p>
-            <div class="text-[10px] text-slate-500 text-right mt-1 flex items-center justify-end gap-1.5">
-                <button type="button" onclick="quickCopyText('${msg.id}', event)" title="Quick Copy" class="text-slate-400 hover:text-indigo-700 active:scale-90 transition px-0.5">
-                    <i class="fa-regular fa-copy text-[10px]"></i>
-                </button>
-                <span>${timeStr}</span>
-                ${isMe ? `<i id="tick-${msg.id}" class="${tickClass}"></i>` : ''}
-            </div>
-            ${reactionHTML}
-        `;
-    } else if (msg.type === 'album') {
-        const count = msg.items.length;
-        const sizeStr = formatSize(msg.size);
-        const showCount = Math.min(count, 4);
-        const gridClass = count === 2 ? 'album-grid count-2' : 'album-grid';
-
-        let cellsHTML = '';
-        for (let i = 0; i < showCount; i++) {
-            const url = URL.createObjectURL(msg.items[i].blob);
-            const spanClass = (count === 3 && i === 0) ? 'album-cell span-row' : 'album-cell';
-            const extraCount = count - 4;
-            const overlayHTML = (i === 3 && extraCount > 0)
-                ? `<div class="absolute inset-0 bg-black/60 backdrop-blur-[1px] flex items-center justify-center text-white font-bold text-xl">+${extraCount}</div>`
-                : '';
-
-            cellsHTML += `
-                <div class="${spanClass}">
-                    <img src="${url}">
-                    ${overlayHTML}
-                </div>
-            `;
-        }
-
-        const captionHTML = msg.caption ? `<p class="whitespace-pre-wrap break-words leading-snug px-1.5 pt-1.5 text-[14px]">${linkifyHTML(msg.caption)}</p>` : '';
-
-        bubble.innerHTML = `
-            ${replyHTML}
-            <div onclick="openAlbumModal('${msg.id}')" class="${gridClass} relative">
-                ${cellsHTML}
-                <div class="absolute top-2 left-2 bg-black/60 backdrop-blur-sm text-white text-[10.5px] font-semibold px-2 py-0.5 rounded-full flex items-center gap-1">
-                    <i class="fa-regular fa-images text-[10px]"></i> ${count}
-                </div>
-            </div>
-            ${captionHTML}
-            <div class="px-1.5 pt-1 pb-0.5 flex items-center justify-between text-[10px] text-slate-500">
-                <span>${sizeStr}</span>
-                <div class="flex items-center gap-1">
-                    <span>${timeStr}</span>
-                    ${isMe ? `<i id="tick-${msg.id}" class="${tickClass}"></i>` : ''}
-                </div>
-            </div>
-            ${reactionHTML}
-        `;
-    } else if (msg.type === 'file') {
-        const url = URL.createObjectURL(msg.blob);
-        const sizeStr = formatSize(msg.fileSize);
-        const isImg = msg.mimeType && msg.mimeType.startsWith('image/');
-        const isVid = msg.mimeType && msg.mimeType.startsWith('video/');
-        const captionHTML = msg.caption ? `<p class="whitespace-pre-wrap break-words leading-snug px-1.5 pt-1.5 text-[14px]">${linkifyHTML(msg.caption)}</p>` : '';
-
-        if (isImg || isVid) {
-            const mediaInner = isImg
-                ? `<img src="${url}">`
-                : `<video src="${url}"></video>
-                   <div class="absolute inset-0 flex items-center justify-center bg-black/20">
-                       <div class="w-11 h-11 rounded-full bg-black/65 text-white flex items-center justify-center border border-white/60">
-                           <i class="fa-solid fa-play ml-0.5"></i>
-                       </div>
-                   </div>`;
-
-            bubble.innerHTML = `
-                ${replyHTML}
-                <div onclick="openLightbox('${msg.id}')" class="square-media-box">
-                    ${mediaInner}
-                </div>
-                ${captionHTML}
-                <div class="px-1.5 pt-1 pb-0.5 flex items-center justify-between text-[10px] text-slate-500">
-                    <span>${sizeStr}</span>
-                    <div class="flex items-center gap-1">
-                        <span>${timeStr}</span>
-                        ${isMe ? `<i id="tick-${msg.id}" class="${tickClass}"></i>` : ''}
-                    </div>
-                </div>
-                ${reactionHTML}
-            `;
-        } else {
-            const isPdf = msg.mimeType === 'application/pdf' || (msg.fileName && msg.fileName.toLowerCase().endsWith('.pdf'));
-            const typeLabel = isPdf ? 'PDF' : (msg.fileName.split('.').pop() || 'FILE').toUpperCase().slice(0, 5);
-            const iconClass = isPdf ? 'fa-solid fa-file-pdf text-red-600' : 'fa-solid fa-file-lines text-emerald-700';
-
-            bubble.innerHTML = `
-                ${replyHTML}
-                <div onclick="openDocumentFile('${msg.id}')" class="cursor-pointer flex items-center justify-between gap-3 bg-black/5 hover:bg-black/10 transition px-3 py-2 rounded-xl min-w-[165px]">
-                    <div class="flex items-center gap-2.5">
-                        <div class="w-8 h-8 rounded-lg bg-white flex items-center justify-center shadow-sm">
-                            <i class="${iconClass} text-base"></i>
-                        </div>
-                        <span class="font-bold text-xs tracking-wide text-slate-800">${escapeHTML(typeLabel)}</span>
-                    </div>
-                    <a href="${url}" download="${escapeHTML(msg.fileName)}" onclick="event.stopPropagation()" title="Download" class="w-7 h-7 bg-emerald-600 text-white rounded-full flex items-center justify-center shrink-0 hover:bg-emerald-700 shadow-sm">
-                        <i class="fa-solid fa-download text-[11px]"></i>
-                    </a>
-                </div>
-                ${captionHTML}
-                <div class="pt-1 flex items-center justify-between text-[10px] text-slate-500 gap-3">
-                    <span>${sizeStr}</span>
-                    <div class="flex items-center gap-1">
-                        <span>${timeStr}</span>
-                        ${isMe ? `<i id="tick-${msg.id}" class="${tickClass}"></i>` : ''}
-                    </div>
-                </div>
-                ${reactionHTML}
-            `;
-        }
-    }
-
-    attachInteractionHandlers(wrapper, msg.id);
-    wrapper.appendChild(bubble);
-    container.appendChild(wrapper);
-    if (animateAndScroll) container.scrollTop = container.scrollHeight;
-}
-
-/**
- * NAVIGATION & MENUS
- */
-function showChatScreen() {
-    document.getElementById('home-screen').style.display = 'none';
-    document.getElementById('chat-screen').style.display = 'grid';
-    syncAppHeight();
-}
-
-function setStatus(text, color, showReconnectBtn = false) {
-    const textEl = document.getElementById('status-text');
-    const dot = document.getElementById('status-dot');
-    const btn = document.getElementById('status-reconnect-btn');
-    if (textEl) textEl.innerText = text;
-    if (dot) {
-        if (color === 'green') {
-            dot.className = 'status-ring relative inline-flex rounded-full h-2 w-2 bg-emerald-400';
-        } else if (color === 'red' || showReconnectBtn) {
-            dot.className = 'relative inline-flex rounded-full h-2 w-2 bg-rose-400';
-        } else {
-            dot.className = 'status-ring relative inline-flex rounded-full h-2 w-2 bg-amber-400';
-        }
-    }
-    if (btn) {
-        if (showReconnectBtn) {
-            btn.classList.remove('hidden');
-            if (textEl) textEl.innerText = '';
-        } else {
-            btn.classList.add('hidden');
-        }
-    }
-}
-
-function toggleMenu() {
-    document.getElementById('call-menu')?.classList.add('hidden');
-    document.getElementById('dropdown-menu')?.classList.toggle('hidden');
-}
-
-function toggleCallMenu() {
-    document.getElementById('dropdown-menu')?.classList.add('hidden');
-    document.getElementById('call-menu')?.classList.toggle('hidden');
-}
-
-document.addEventListener('click', (e) => {
-    const menu = document.getElementById('dropdown-menu');
-    if (menu && !menu.classList.contains('hidden') && !e.target.closest('.relative')) {
-        menu.classList.add('hidden');
-    }
-    const callMenu = document.getElementById('call-menu');
-    if (callMenu && !callMenu.classList.contains('hidden') && !e.target.closest('.relative')) {
-        callMenu.classList.add('hidden');
-    }
-    const ctx = document.getElementById('context-menu');
-    if (ctx && !ctx.classList.contains('hidden') && !e.target.closest('#context-menu')) {
-        closeContextMenu();
-    }
-});
-
-function showTransferProgress(name, pct) {
-    document.getElementById('transfer-bar').classList.remove('hidden');
-    document.getElementById('transfer-filename').innerText = name;
-    document.getElementById('transfer-percent').innerText = pct + '%';
-    document.getElementById('transfer-progress').style.width = pct + '%';
-}
-
-function hideTransferProgress() {
-    setTimeout(() => document.getElementById('transfer-bar').classList.add('hidden'), 600);
-}
-
-async function clearChatOnly() {
-    document.getElementById('dropdown-menu').classList.add('hidden');
-    if (!confirm("Clear this device's chat?")) return;
-    const activePeer = getActivePartnerId();
-    messageMap.clear();
-    document.getElementById('messages-container').innerHTML = '';
-    if (db) {
-        const tx = db.transaction("messages", "readwrite");
-        const store = tx.objectStore("messages");
-        const all = await new Promise(res => { store.getAll().onsuccess = e => res(e.target.result); });
-        all.forEach(m => {
-            if (!activePeer || m.chatId === activePeer) store.delete(m.id);
-        });
-        tx.oncomplete = () => cleanupOldMessages();
-    }
-}
-
-function unpairDevice() {
-    if (!confirm("Unpair device?")) return;
-    if (reconnectLoop) clearInterval(reconnectLoop);
-    localStorage.removeItem('zap_paired');
-    localStorage.removeItem('zap_partner_id');
-    localStorage.removeItem('zap_peer_name');
-    if (conn) conn.close();
-    if (peer) peer.destroy();
-    indexedDB.deleteDatabase("ZapP2PDB");
-    location.reload();
-}
-
-function escapeHTML(str) {
-    return String(str).replace(/[&<>'"]/g, tag => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[tag]));
-}
-
-/**
- * MY PROFILE (Custom Name & Local DP synced to peer) + CONNECTION HISTORY
- */
-let myAvatarData = localStorage.getItem('zap_my_dp') || '';
-let tempDraftDP = '';
-
-function updatePeerAvatarUI(dpData) {
-    const img = document.getElementById('peer-avatar-img');
-    const icon = document.getElementById('peer-avatar-icon');
+// ==============================================================================
+// PROFILE, HISTORY PAGE, PIN & DELETE CHAT
+// ==============================================================================
+function updatePeerAvatarUI(dp) {
+    const img = document.getElementById('peer-avatar-img'), icon = document.getElementById('peer-avatar-icon');
     if (!img || !icon) return;
-    if (dpData) {
-        img.src = dpData;
-        img.classList.remove('hidden');
-        icon.classList.add('hidden');
-    } else {
-        img.src = '';
-        img.classList.add('hidden');
-        icon.classList.remove('hidden');
-    }
+    if (dp) { img.src = dp; img.classList.remove('hidden'); icon.classList.add('hidden'); }
+    else { img.src = ''; img.classList.add('hidden'); icon.classList.remove('hidden'); }
 }
 
 function openProfileModal() {
     document.getElementById('dropdown-menu')?.classList.add('hidden');
     tempDraftDP = myAvatarData;
     document.getElementById('my-profile-name-input').value = myDeviceName;
-    renderDraftDPPreview();
+    const img = document.getElementById('my-profile-dp-preview'), icon = document.getElementById('my-profile-dp-icon');
+    if (tempDraftDP) { img.src = tempDraftDP; img.classList.remove('hidden'); icon.classList.add('hidden'); }
+    else { img.src = ''; img.classList.add('hidden'); icon.classList.remove('hidden'); }
     document.getElementById('profile-modal').classList.remove('hidden');
 }
-
-function closeProfileModal() {
-    document.getElementById('profile-modal').classList.add('hidden');
-}
-
-function renderDraftDPPreview() {
-    const img = document.getElementById('my-profile-dp-preview');
-    const icon = document.getElementById('my-profile-dp-icon');
-    if (tempDraftDP) {
-        img.src = tempDraftDP;
-        img.classList.remove('hidden');
-        icon.classList.add('hidden');
-    } else {
-        img.src = '';
-        img.classList.add('hidden');
-        icon.classList.remove('hidden');
-    }
-}
+function closeProfileModal() { document.getElementById('profile-modal').classList.add('hidden'); }
 
 function handleMyDPSelect(event) {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    if (!file) return;
+    const file = event.target.files?.[0]; event.target.value = ''; if (!file) return;
     const reader = new FileReader();
     reader.onload = (e) => {
-        const image = new Image();
-        image.onload = () => {
-            // Compress to crisp 160x160 JPEG so it stores cleanly in localStorage & transfers fast over P2P
-            const canvas = document.createElement('canvas');
-            const size = 160;
-            canvas.width = size;
-            canvas.height = size;
-            const ctx = canvas.getContext('2d');
-            const minSide = Math.min(image.width, image.height);
-            const sx = (image.width - minSide) / 2;
-            const sy = (image.height - minSide) / 2;
-            ctx.drawImage(image, sx, sy, minSide, minSide, 0, 0, size, size);
-            tempDraftDP = canvas.toDataURL('image/jpeg', 0.78);
-            renderDraftDPPreview();
+        const im = new Image();
+        im.onload = () => {
+            const c = document.createElement('canvas'); c.width = 160; c.height = 160;
+            const s = Math.min(im.width, im.height);
+            c.getContext('2d').drawImage(im, (im.width - s) / 2, (im.height - s) / 2, s, s, 0, 0, 160, 160);
+            tempDraftDP = c.toDataURL('image/jpeg', 0.78);
+            const img = document.getElementById('my-profile-dp-preview'), icon = document.getElementById('my-profile-dp-icon');
+            img.src = tempDraftDP; img.classList.remove('hidden'); icon.classList.add('hidden');
         };
-        image.src = e.target.result;
+        im.src = e.target.result;
     };
     reader.readAsDataURL(file);
 }
-
 function removeMyDP() {
     tempDraftDP = '';
-    renderDraftDPPreview();
+    document.getElementById('my-profile-dp-preview').classList.add('hidden');
+    document.getElementById('my-profile-dp-icon').classList.remove('hidden');
 }
-
 function saveMyProfile() {
-    const newName = (document.getElementById('my-profile-name-input').value || '').trim();
-    if (newName) {
-        myDeviceName = newName;
-        try { localStorage.setItem('zap_device_name', myDeviceName); } catch (e) {}
-        const labelEl = document.getElementById('my-device-label');
-        if (labelEl) labelEl.innerText = myDeviceName;
-    }
+    const n = (document.getElementById('my-profile-name-input').value || '').trim();
+    if (n) { myDeviceName = n; localStorage.setItem('zap_device_name', n); if (labelEl) labelEl.innerText = n; }
     myAvatarData = tempDraftDP || '';
-    try {
-        if (myAvatarData) localStorage.setItem('zap_my_dp', myAvatarData);
-        else localStorage.removeItem('zap_my_dp');
-    } catch (e) {
-        showToast("DP too large, try a smaller photo");
-        return;
-    }
-
+    try { if (myAvatarData) localStorage.setItem('zap_my_dp', myAvatarData); else localStorage.removeItem('zap_my_dp'); }
+    catch (e) { showToast("DP too large"); return; }
     closeProfileModal();
     showToast(`Saved as ${myDeviceName}`);
-
-    if (conn && conn.open) {
-        try {
-            conn.send({ type: 'profile-update', peerId: myPeerId, deviceName: myDeviceName, avatar: myAvatarData });
-        } catch (e) {}
-    }
+    broadcastPacket({ type: 'profile-update', peerId: myPeerId, deviceName: myDeviceName, avatar: myAvatarData });
 }
 
-function getConnectionHistory() {
-    try {
-        return JSON.parse(localStorage.getItem('zap_conn_history') || '[]');
-    } catch (e) {
-        return [];
-    }
-}
-
+function getConnectionHistory() { try { return JSON.parse(localStorage.getItem('zap_conn_history') || '[]'); } catch (e) { return []; } }
 function recordConnectionHistory(peerId, name, avatar) {
     if (!peerId) return;
     const cleanId = peerId.replace(/-r[a-z0-9]+$/, '');
-    let list = getConnectionHistory().filter(item => item.peerId !== cleanId);
-    list.unshift({
-        peerId: cleanId,
-        name: name || 'Device',
-        avatar: avatar || '',
-        lastSeen: Date.now()
-    });
-    if (list.length > 20) list = list.slice(0, 20);
-    localStorage.setItem('zap_conn_history', JSON.stringify(list));
+    let list = getConnectionHistory().filter(i => i.peerId !== cleanId);
+    list.unshift({ peerId: cleanId, name: name || 'Device', avatar: avatar || '', lastSeen: Date.now() });
+    localStorage.setItem('zap_conn_history', JSON.stringify(list.slice(0, 20)));
+}
+function getPinnedPeerId() { return localStorage.getItem('zap_pinned_peer_id') || ''; }
+function togglePinDevice(peerId) {
+    if (getPinnedPeerId() === peerId) { localStorage.removeItem('zap_pinned_peer_id'); showToast("Unpinned"); }
+    else { localStorage.setItem('zap_pinned_peer_id', peerId); showToast("Pinned to homepage"); }
+    openHistoryModal();
 }
 
 function openHistoryModal() {
     document.getElementById('dropdown-menu')?.classList.add('hidden');
-    const container = document.getElementById('history-list');
-    const list = getConnectionHistory();
-    const activePartner = localStorage.getItem('zap_partner_id') || '';
-
-    if (list.length === 0) {
-        container.innerHTML = '<p class="text-center text-xs text-slate-400 py-8">No devices connected yet.</p>';
-    } else {
-        container.innerHTML = '';
-        list.forEach(item => {
-            const isActive = item.peerId === activePartner;
-            const timeStr = new Date(item.lastSeen).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-            const row = document.createElement('div');
-            row.className = `flex items-center justify-between gap-2.5 p-2.5 rounded-2xl border ${isActive ? 'bg-indigo-500/20 border-indigo-400/50' : 'bg-white/5 border-white/10'}`;
-            row.innerHTML = `
-                <div onclick="switchToHistoryDevice('${item.peerId}', '${escapeHTML(item.name)}')" class="flex items-center gap-2.5 min-w-0 flex-1 cursor-pointer hover:opacity-85 transition" title="Open chat">
-                    <div class="w-10 h-10 rounded-full overflow-hidden bg-slate-800 flex items-center justify-center text-amber-300 shrink-0 border border-white/20">
-                        ${item.avatar ? `<img src="${item.avatar}" class="w-full h-full object-cover">` : '<i class="fa-solid fa-mobile-screen text-sm"></i>'}
-                    </div>
-                    <div class="min-w-0">
-                        <div class="text-sm font-semibold truncate flex items-center gap-1.5">
-                            <span>${escapeHTML(item.name)}</span>
-                            ${isActive ? '<span class="text-[9px] bg-emerald-500 text-white px-1.5 py-0.5 rounded-full">Active</span>' : ''}
-                        </div>
-                        <div class="text-[10px] text-slate-400 truncate">${timeStr}</div>
-                    </div>
+    setAppRoute('/chats');
+    const c = document.getElementById('history-list'), list = getConnectionHistory(), active = localStorage.getItem('zap_partner_id') || '';
+    c.innerHTML = list.length ? '' : '<p class="text-center text-xs text-slate-400 py-12">No devices connected yet.</p>';
+    list.forEach(item => {
+        const isActive = item.peerId === active;
+        const row = document.createElement('div');
+        row.className = `flex items-center justify-between gap-2.5 p-3 rounded-2xl border ${isActive ? 'bg-emerald-500/15 border-emerald-400/40' : 'bg-slate-800/70 border-slate-700/60'}`;
+        row.innerHTML = `
+            <div onclick="switchToHistoryDevice('${item.peerId}', '${escapeHTML(item.name)}')" class="flex items-center gap-3 min-w-0 flex-1 cursor-pointer hover:opacity-85">
+                <div class="w-10 h-10 rounded-full overflow-hidden bg-slate-900 flex items-center justify-center text-emerald-300 shrink-0 border border-white/15">
+                    ${item.avatar ? `<img src="${item.avatar}" class="w-full h-full object-cover">` : '<i class="fa-solid fa-mobile-screen text-sm"></i>'}
                 </div>
-                <div class="flex items-center gap-1 shrink-0">
-                    <button type="button" onclick="togglePinDevice('${item.peerId}')" title="Pin to Homepage" class="w-7 h-7 rounded-lg ${getPinnedPeerId() === item.peerId ? 'bg-amber-400 text-slate-950' : 'bg-white/10 text-slate-300 hover:bg-white/20'} flex items-center justify-center text-xs">
-                        <i class="fa-solid fa-thumbtack"></i>
-                    </button>
-                    ${!isActive ? `<button type="button" onclick="switchToHistoryDevice('${item.peerId}', '${escapeHTML(item.name)}')" class="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-[11px] font-semibold">Open</button>` : ''}
-                    <button type="button" onclick="removeHistoryDevice('${item.peerId}')" class="w-7 h-7 rounded-lg bg-red-500/20 hover:bg-red-500/40 text-red-300 flex items-center justify-center text-xs">
-                        <i class="fa-solid fa-trash"></i>
-                    </button>
+                <div class="min-w-0">
+                    <div class="text-sm font-semibold truncate flex items-center gap-1.5">
+                        <span>${escapeHTML(item.name)}</span>
+                        ${isActive ? '<span class="text-[9px] bg-emerald-500 text-white px-1.5 py-0.5 rounded-full">Active</span>' : ''}
+                    </div>
+                    <div class="text-[11px] text-slate-400">${new Date(item.lastSeen).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</div>
                 </div>
-            `;
-            container.appendChild(row);
-        });
-    }
+            </div>
+            <div class="flex items-center gap-1 shrink-0">
+                <button type="button" onclick="togglePinDevice('${item.peerId}')" title="Pin" class="w-8 h-8 rounded-lg ${getPinnedPeerId() === item.peerId ? 'bg-amber-400 text-slate-950' : 'bg-white/10 text-slate-300'} flex items-center justify-center text-xs"><i class="fa-solid fa-thumbtack"></i></button>
+                <button type="button" onclick="removeHistoryDevice('${item.peerId}')" title="Delete" class="w-8 h-8 rounded-lg bg-rose-500/20 text-rose-300 flex items-center justify-center text-xs"><i class="fa-solid fa-trash"></i></button>
+            </div>`;
+        c.appendChild(row);
+    });
     document.getElementById('history-modal').classList.remove('hidden');
 }
-
 function closeHistoryModal() {
     document.getElementById('history-modal').classList.add('hidden');
+    if (localStorage.getItem('zap_paired') === 'true') setAppRoute(`/room/${encodeURIComponent(getActivePartnerId() || myPeerId)}`);
+    else setAppRoute('/');
 }
-
 async function switchToHistoryDevice(peerId, name) {
     localStorage.setItem('zap_partner_id', peerId);
     localStorage.setItem('zap_peer_name', name);
     localStorage.setItem('zap_paired', 'true');
-    const histEntry = getConnectionHistory().find(i => i.peerId === peerId);
-    if (histEntry && histEntry.avatar) {
-        localStorage.setItem('zap_peer_dp', histEntry.avatar);
-        if (typeof updatePeerAvatarUI === 'function') updatePeerAvatarUI(histEntry.avatar);
-    } else {
-        localStorage.removeItem('zap_peer_dp');
-        if (typeof updatePeerAvatarUI === 'function') updatePeerAvatarUI('');
-    }
+    const h = getConnectionHistory().find(i => i.peerId === peerId);
+    updatePeerAvatarUI(h?.avatar || '');
+    if (h?.avatar) localStorage.setItem('zap_peer_dp', h.avatar); else localStorage.removeItem('zap_peer_dp');
     document.getElementById('peer-name-display').innerText = name;
-    closeHistoryModal();
+    document.getElementById('history-modal').classList.add('hidden');
+    setAppRoute(`/room/${encodeURIComponent(peerId)}`);
     await loadMessagesFromDB(peerId);
-    showToast(`Switched to ${name}`);
     bootPeerNetwork(false);
 }
-
 function removeHistoryDevice(peerId) {
-    if (!confirm("Remove this device from your connection list?")) return;
-    const updated = getConnectionHistory().filter(i => i.peerId !== peerId);
-    localStorage.setItem('zap_conn_history', JSON.stringify(updated));
+    if (!confirm("Remove this device from your list?")) return;
+    localStorage.setItem('zap_conn_history', JSON.stringify(getConnectionHistory().filter(i => i.peerId !== peerId)));
     openHistoryModal();
-}
-
-/**
- * CLICKABLE LINKS, QUICK COPY, NEW CONNECTION & PINNED HOMEPAGE CHAT
- */
-function linkifyHTML(rawText) {
-    const escaped = escapeHTML(rawText);
-    const urlRegex = /((https?:\/\/|www\.)[^\s<]+)/gi;
-    return escaped.replace(urlRegex, (match) => {
-        const href = match.toLowerCase().startsWith('http') ? match : 'https://' + match;
-        return `<a href="${href}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()" class="chat-link">${match}</a>`;
-    });
-}
-
-async function quickCopyText(msgId, event) {
-    if (event) event.stopPropagation();
-    const msg = messageMap.get(msgId);
-    if (!msg) return;
-    const text = msg.type === 'text' ? msg.text : (msg.caption || '');
-    if (!text) return;
-    try {
-        await navigator.clipboard.writeText(text);
-        showToast("Copied!");
-    } catch (e) {
-        const ta = document.createElement('textarea');
-        ta.value = text;
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand('copy');
-        ta.remove();
-        showToast("Copied!");
-    }
 }
 
 function startNewConnection() {
     document.getElementById('dropdown-menu')?.classList.add('hidden');
+    setAppRoute('/');
     const goBtn = document.getElementById('go-to-chatroom-btn');
-    const goLabel = document.getElementById('go-to-chatroom-label');
     const activePartner = localStorage.getItem('zap_partner_id');
-    const activeName = localStorage.getItem('zap_peer_name') || 'chatroom';
-
     if (goBtn) {
         if (localStorage.getItem('zap_paired') === 'true' && activePartner) {
             goBtn.classList.remove('hidden');
-            if (goLabel) goLabel.innerText = `Go to your chatroom (${activeName})`;
-        } else {
-            goBtn.classList.add('hidden');
-        }
+            document.getElementById('go-to-chatroom-label').innerText = `Go to your chatroom (${localStorage.getItem('zap_peer_name') || 'Chat'})`;
+        } else goBtn.classList.add('hidden');
     }
     document.getElementById('chat-screen').style.display = 'none';
     document.getElementById('home-screen').style.display = 'flex';
 }
+function goToActiveChatroom() { showChatScreen(); setAppRoute(`/room/${encodeURIComponent(getActivePartnerId() || myPeerId)}`); }
 
-function goToActiveChatroom() {
-    showChatScreen();
+async function clearChatOnly() {
+    document.getElementById('dropdown-menu').classList.add('hidden');
+    if (!confirm("Clear all messages in this chat?")) return;
+    const activePeer = getActivePartnerId();
+    messageMap.clear();
+    document.getElementById('messages-container').innerHTML = '';
+    if (db) {
+        const tx = db.transaction("messages", "readwrite"), store = tx.objectStore("messages");
+        const all = await new Promise(res => { store.getAll().onsuccess = e => res(e.target.result); });
+        all.forEach(m => { if (!activePeer || m.chatId === activePeer) store.delete(m.id); });
+        tx.oncomplete = () => cleanupOldMessages();
+    }
 }
 
 async function deleteCurrentChat() {
     document.getElementById('dropdown-menu')?.classList.add('hidden');
     const activePeer = getActivePartnerId();
-    const peerName = document.getElementById('peer-name-display')?.innerText || 'this chat';
-    if (!confirm(`Permanently delete "${peerName}" and all its messages?`)) return;
-
-    // 1. Delete messages for this device from IndexedDB
+    if (!confirm(`Permanently delete "${document.getElementById('peer-name-display')?.innerText || 'this chat'}" and all its messages?`)) return;
     if (db && activePeer) {
-        const tx = db.transaction("messages", "readwrite");
-        const store = tx.objectStore("messages");
+        const tx = db.transaction("messages", "readwrite"), store = tx.objectStore("messages");
         const all = await new Promise(res => { store.getAll().onsuccess = e => res(e.target.result); });
-        all.forEach(m => {
-            if (m.chatId === activePeer) store.delete(m.id);
-        });
+        all.forEach(m => { if (m.chatId === activePeer) store.delete(m.id); });
     }
-
-    // 2. Remove from Connection History & clear pin if it was pinned
     if (activePeer) {
-        const updated = getConnectionHistory().filter(i => i.peerId !== activePeer);
-        localStorage.setItem('zap_conn_history', JSON.stringify(updated));
-        if (getPinnedPeerId() === activePeer) {
-            localStorage.removeItem('zap_pinned_peer_id');
-        }
+        localStorage.setItem('zap_conn_history', JSON.stringify(getConnectionHistory().filter(i => i.peerId !== activePeer)));
+        if (getPinnedPeerId() === activePeer) localStorage.removeItem('zap_pinned_peer_id');
     }
-
-    // 3. Close active connection & reset current chat UI
-    if (conn) {
-        try { conn.close(); } catch (e) {}
-        conn = null;
-    }
-    messageMap.clear();
-    const msgContainer = document.getElementById('messages-container');
-    if (msgContainer) msgContainer.innerHTML = '';
-
-    localStorage.removeItem('zap_partner_id');
-    localStorage.removeItem('zap_peer_name');
-    localStorage.removeItem('zap_peer_dp');
-    localStorage.removeItem('zap_paired');
-
+    if (conn) { try { conn.close(); } catch (e) {} conn = null; }
+    peersMap.clear(); messageMap.clear();
+    document.getElementById('messages-container').innerHTML = '';
+    ['zap_partner_id', 'zap_peer_name', 'zap_peer_dp', 'zap_paired'].forEach(k => localStorage.removeItem(k));
     showToast('Chat deleted');
     startNewConnection();
 }
 
-function getPinnedPeerId() {
-    return localStorage.getItem('zap_pinned_peer_id') || '';
-}
-
-function togglePinDevice(peerId) {
-    const current = getPinnedPeerId();
-    if (current === peerId) {
-        localStorage.removeItem('zap_pinned_peer_id');
-        showToast("Chat unpinned");
-    } else {
-        localStorage.setItem('zap_pinned_peer_id', peerId);
-        showToast("Pinned as homepage chat");
+// ==============================================================================
+// TEXT INPUT, SEND, LINKS, QUICK COPY & MULTI-SELECT
+// ==============================================================================
+function autoResizeTextarea(el) { el.style.height = 'auto'; el.style.height = Math.min(el.scrollHeight, 96) + 'px'; }
+let lastTypingSent = 0;
+function handleInputTyping(el) {
+    autoResizeTextarea(el);
+    if (!conn?.open) return;
+    const now = Date.now();
+    if (now - lastTypingSent > 1500) {
+        lastTypingSent = now;
+        broadcastPacket({ type: 'typing', isTyping: true });
+        clearTimeout(typingTimeout);
+        typingTimeout = setTimeout(() => broadcastPacket({ type: 'typing', isTyping: false }), 2000);
     }
-    openHistoryModal();
 }
 
-function openCameraOrGallery() {
-    // Shows quick WhatsApp-style Gallery + Camera choice right above the input bar
-    const sheet = document.getElementById('media-picker-sheet');
-    if (sheet) sheet.classList.remove('hidden');
+async function sendText() {
+    if (typeof isListening !== 'undefined' && isListening && recognition) recognition.stop();
+    const input = document.getElementById('msg-input');
+    const text = input.value.trim();
+
+    if (pendingAttachments.length > 0) {
+        const files = [...pendingAttachments];
+        clearPendingAttachments();
+        input.value = ''; input.style.height = 'auto';
+        const rep = activeReply; cancelReply();
+        broadcastPacket({ type: 'typing', isTyping: false });
+        await sendFileBatch(files, text, rep);
+        return;
+    }
+    if (!text) return;
+    const msgObj = {
+        id: Date.now() + '-' + Math.random().toString(36).substr(2, 5),
+        chatId: getActivePartnerId(), sender: 'me', type: 'text', text,
+        replyTo: activeReply, delivered: false, timestamp: Date.now(), size: text.length * 2
+    };
+    input.value = ''; input.style.height = 'auto'; input.focus(); cancelReply();
+    messageMap.set(msgObj.id, msgObj);
+    renderMessage(msgObj, true);
+    await saveMessageToDB(msgObj);
+    if (getConnectedCount() > 0) {
+        broadcastPacket({ type: 'text', id: msgObj.id, senderName: myDeviceName, text, replyTo: msgObj.replyTo, timestamp: msgObj.timestamp });
+    } else showToast("Saved to queue • Sends when online");
 }
 
-function closeCameraOrGallery() {
-    const sheet = document.getElementById('media-picker-sheet');
-    if (sheet) sheet.classList.add('hidden');
+function linkifyHTML(raw) {
+    return escapeHTML(raw).replace(/((https?:\/\/|www\.)[^\s<]+)/gi, (m) => {
+        const href = m.toLowerCase().startsWith('http') ? m : 'https://' + m;
+        return `<a href="${href}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()" class="chat-link">${m}</a>`;
+    });
+}
+async function quickCopyText(msgId, e) {
+    e?.stopPropagation();
+    const m = messageMap.get(msgId);
+    const t = m?.type === 'text' ? m.text : (m?.caption || '');
+    if (!t) return;
+    try { await navigator.clipboard.writeText(t); showToast("Copied!"); } catch (err) { fallbackCopy(t, "Copied!"); }
 }
 
-function pickFromGallery() {
-    closeCameraOrGallery();
-    document.getElementById('gallery-input')?.click();
+function attachInteractionHandlers(el, msgId) {
+    let pt = null, moved = false;
+    const start = (e) => {
+        if (e.target.closest('a, button, video') || (e.button && e.button !== 0)) return;
+        moved = false;
+        pt = setTimeout(() => { if (!moved) { navigator.vibrate?.(25); toggleSelectMessage(msgId); } }, 420);
+    };
+    el.addEventListener('touchstart', start, { passive: true });
+    el.addEventListener('touchend', () => clearTimeout(pt));
+    el.addEventListener('touchmove', () => { moved = true; clearTimeout(pt); }, { passive: true });
+    el.addEventListener('mousedown', start);
+    el.addEventListener('mouseup', () => clearTimeout(pt));
+    el.addEventListener('mouseleave', () => clearTimeout(pt));
+    el.addEventListener('click', (e) => { if (e.ctrlKey || e.metaKey || selectedIds.size > 0) { e.preventDefault(); e.stopPropagation(); toggleSelectMessage(msgId); } });
+    el.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); openContextMenu(e.clientX, e.clientY, msgId); });
 }
 
-function pickFromCamera() {
-    closeCameraOrGallery();
-    document.getElementById('camera-input')?.click();
+function openContextMenu(x, y, id) {
+    contextTargetId = id;
+    const m = messageMap.get(id), menu = document.getElementById('context-menu');
+    document.getElementById('ctx-copy-btn').style.display = (m?.type === 'file' && !m.mimeType?.startsWith('image/')) ? 'none' : 'flex';
+    document.getElementById('ctx-download-btn').style.display = (m?.type === 'file' || m?.type === 'album') ? 'flex' : 'none';
+    menu.classList.remove('hidden');
+    const r = menu.getBoundingClientRect();
+    menu.style.left = `${Math.max(8, Math.min(x, window.innerWidth - r.width - 10))}px`;
+    menu.style.top = `${Math.max(8, Math.min(y, window.innerHeight - r.height - 10))}px`;
 }
+function closeContextMenu() { document.getElementById('context-menu')?.classList.add('hidden'); }
+function ctxAction(a) {
+    const id = contextTargetId; closeContextMenu(); if (!id) return;
+    if (a === 'select') toggleSelectMessage(id);
+    else if (a === 'copy') { selectedIds.clear(); selectedIds.add(id); copySelectedItems(); }
+    else if (a === 'download') { selectedIds.clear(); selectedIds.add(id); downloadSelectedMedia(); }
+    else if (a === 'reply') { selectedIds.clear(); selectedIds.add(id); replySelected(); }
+    else if (a === 'delete') removeMessageLocal(id, true);
+}
+function toggleSelectMessage(id) {
+    const el = document.getElementById(`msg-${id}`); if (!el) return;
+    if (selectedIds.has(id)) { selectedIds.delete(id); el.classList.remove('msg-selected', 'msg-row-selected'); }
+    else { selectedIds.add(id); el.classList.add('msg-selected', 'msg-row-selected'); }
+    updateSelectionHeader();
+}
+function exitSelectionMode() {
+    selectedIds.forEach(id => document.getElementById(`msg-${id}`)?.classList.remove('msg-selected', 'msg-row-selected'));
+    selectedIds.clear(); updateSelectionHeader();
+}
+function updateSelectionHeader() {
+    const n = document.getElementById('normal-header'), s = document.getElementById('selection-header');
+    if (!selectedIds.size) { s.classList.add('hidden'); n.classList.remove('hidden'); return; }
+    n.classList.add('hidden'); s.classList.remove('hidden');
+    document.getElementById('selected-count').innerText = selectedIds.size;
+    document.getElementById('sel-reply-btn').style.display = selectedIds.size === 1 ? 'flex' : 'none';
+    document.getElementById('quick-reactions').style.display = selectedIds.size === 1 ? 'flex' : 'none';
+    let dl = false, cp = false;
+    selectedIds.forEach(id => {
+        const m = messageMap.get(id); if (!m) return;
+        if (m.type === 'file' || m.type === 'album') dl = true;
+        if (m.type === 'text' || m.type === 'album' || m.mimeType?.startsWith('image/')) cp = true;
+    });
+    document.getElementById('sel-download-btn').style.display = dl ? 'flex' : 'none';
+    document.getElementById('sel-copy-btn').style.display = cp ? 'flex' : 'none';
+}
+async function copySelectedItems() {
+    const msgs = Array.from(selectedIds).map(id => messageMap.get(id)).filter(Boolean).sort((a, b) => a.timestamp - b.timestamp);
+    const blobs = [];
+    msgs.forEach(m => {
+        if (m.type === 'file' && m.mimeType?.startsWith('image/') && m.blob) blobs.push(m.blob);
+        else if (m.type === 'album') m.items?.forEach(i => { if (i.blob) blobs.push(i.blob); });
+    });
+    const texts = msgs.filter(m => m.type === 'text' || m.caption);
+    try {
+        if (blobs.length && navigator.clipboard && window.ClipboardItem) {
+            const limited = blobs.slice(0, MAX_MULTI_COPY_IMAGES);
+            if (blobs.length > MAX_MULTI_COPY_IMAGES) showToast(`Copying first ${MAX_MULTI_COPY_IMAGES} images`);
+            await copyImagesSeparatelyToClipboard(limited);
+        } else if (texts.length) {
+            await navigator.clipboard.writeText(texts.map(m => m.type === 'text' ? m.text : m.caption).join("\n"));
+            showToast("Copied");
+        } else showToast("Use Download for files");
+    } catch (e) { showToast("Clipboard blocked"); }
+    exitSelectionMode();
+}
+function downloadSelectedMedia() {
+    let delay = 0;
+    selectedIds.forEach(id => {
+        const m = messageMap.get(id); if (!m) return;
+        if (m.type === 'file' && m.blob) { setTimeout(() => triggerBlobDownload(m.blob, m.fileName), delay); delay += 180; }
+        else if (m.type === 'album') m.items?.forEach(i => { if (i.blob) { setTimeout(() => triggerBlobDownload(i.blob, i.fileName), delay); delay += 180; } });
+    });
+    exitSelectionMode();
+}
+function deleteSelectedItems() { const ids = Array.from(selectedIds); exitSelectionMode(); ids.forEach(id => removeMessageLocal(id, true)); }
+function removeMessageLocal(id, broadcast) {
+    messageMap.delete(id); deleteMessageFromDB(id); document.getElementById(`msg-${id}`)?.remove();
+    if (broadcast) broadcastPacket({ type: 'delete', id });
+}
+function replySelected() {
+    if (selectedIds.size !== 1) return;
+    const msg = messageMap.get(Array.from(selectedIds)[0]); exitSelectionMode(); if (!msg) return;
+    const senderName = msg.sender === 'me' ? 'You' : (msg.senderName || document.getElementById('peer-name-display').innerText || 'Partner');
+    const preview = msg.type === 'text' ? msg.text : (msg.type === 'album' ? (msg.caption || `${msg.items.length} Photos`) : (msg.caption || msg.fileName || 'File'));
+    activeReply = { id: msg.id, senderName, preview };
+    document.getElementById('reply-sender').innerText = senderName;
+    document.getElementById('reply-preview').innerText = preview;
+    document.getElementById('reply-bar').classList.remove('hidden');
+    document.getElementById('msg-input').focus();
+}
+function cancelReply() { activeReply = null; document.getElementById('reply-bar').classList.add('hidden'); }
+function sendReaction(e) { if (selectedIds.size !== 1) return; const id = Array.from(selectedIds)[0]; exitSelectionMode(); applyReactionLocal(id, e, true); }
+async function applyReactionLocal(id, emoji, broadcast) {
+    const msg = messageMap.get(id); if (!msg) return;
+    msg.reaction = msg.reaction === emoji ? '' : emoji;
+    await saveMessageToDB(msg);
+    const badge = document.getElementById(`react-${id}`);
+    if (badge) { badge.innerText = msg.reaction || ''; badge.classList.toggle('hidden', !msg.reaction); }
+    if (broadcast) broadcastPacket({ type: 'reaction', id, emoji });
+}
+
+function renderMessage(msg, animate) {
+    const c = document.getElementById('messages-container'); if (!c) return;
+    const isMe = msg.sender === 'me';
+    const timeStr = new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const wrapper = document.createElement('div');
+    wrapper.id = `msg-${msg.id}`;
+    wrapper.className = `flex ${isMe ? 'justify-end' : 'justify-start'} p-0.5 ${animate ? 'msg-animate' : ''}`;
+    const isMedia = msg.type === 'album' || (msg.type === 'file' && (msg.mimeType?.startsWith('image/') || msg.mimeType?.startsWith('video/')));
+    const bubble = document.createElement('div');
+    bubble.className = `bubble-card max-w-[85%] rounded-2xl ${isMedia ? 'p-1.5' : 'px-3 py-2'} shadow-sm text-[14.5px] relative ${isMe ? 'bubble-out-plush rounded-tr-sm' : 'bubble-in-plush rounded-tl-sm'}`;
+
+    const senderTag = (!isMe && (roomMode === 'group' || msg.senderName?.startsWith('Drop (')))
+        ? `<div class="text-[10.5px] font-bold text-emerald-300 mb-0.5 px-1">${escapeHTML(msg.senderName || 'Member')}</div>` : '';
+    const replyHTML = msg.replyTo ? `<div class="mb-1.5 px-2.5 py-1 rounded-lg bg-black/20 border-l-2 border-emerald-400 text-xs"><div class="font-bold text-emerald-300 text-[10.5px]">${escapeHTML(msg.replyTo.senderName)}</div><div class="text-slate-200/90 truncate">${escapeHTML(msg.replyTo.preview)}</div></div>` : '';
+    const tickClass = msg.delivered ? 'fa-solid fa-check-double text-emerald-300 text-[10px]' : 'fa-solid fa-check text-slate-400 text-[10px]';
+    const reactHTML = `<span id="react-${msg.id}" class="${msg.reaction ? '' : 'hidden'} absolute -bottom-2.5 ${isMe ? 'left-2' : 'right-2'} bg-slate-800 border border-slate-600 shadow rounded-full px-1.5 py-0.5 text-xs leading-none z-10">${msg.reaction || ''}</span>`;
+
+    if (msg.type === 'text') {
+        bubble.innerHTML = `${senderTag}${replyHTML}<p class="whitespace-pre-wrap break-words leading-snug">${linkifyHTML(msg.text)}</p>
+            <div class="text-[10px] text-slate-400 text-right mt-1 flex items-center justify-end gap-1.5">
+                <button type="button" onclick="quickCopyText('${msg.id}', event)" title="Copy" class="hover:text-white px-0.5"><i class="fa-regular fa-copy text-[10px]"></i></button>
+                <span>${timeStr}</span>${isMe ? `<i id="tick-${msg.id}" class="${tickClass}"></i>` : ''}
+            </div>${reactHTML}`;
+    } else if (msg.type === 'album') {
+        const count = msg.items.length, show = Math.min(count, 4);
+        let cells = '';
+        for (let i = 0; i < show; i++) {
+            const ov = (i === 3 && count > 4) ? `<div class="absolute inset-0 bg-black/60 flex items-center justify-center text-white font-bold text-xl">+${count - 4}</div>` : '';
+            cells += `<div class="${(count === 3 && i === 0) ? 'album-cell span-row' : 'album-cell'}"><img src="${URL.createObjectURL(msg.items[i].blob)}">${ov}</div>`;
+        }
+        bubble.innerHTML = `${senderTag}${replyHTML}<div onclick="openAlbumModal('${msg.id}')" class="album-grid ${count === 2 ? 'count-2' : ''} relative">${cells}<div class="absolute top-2 left-2 bg-black/65 text-white text-[10px] font-semibold px-2 py-0.5 rounded-full">${count}</div></div>
+            ${msg.caption ? `<p class="whitespace-pre-wrap break-words leading-snug px-1.5 pt-1.5 text-[14px]">${linkifyHTML(msg.caption)}</p>` : ''}
+            <div class="px-1.5 pt-1 pb-0.5 flex items-center justify-between text-[10px] text-slate-400"><span>${formatSize(msg.size)}</span><div class="flex items-center gap-1"><span>${timeStr}</span>${isMe ? `<i id="tick-${msg.id}" class="${tickClass}"></i>` : ''}</div></div>${reactHTML}`;
+    } else if (msg.type === 'file') {
+        const url = URL.createObjectURL(msg.blob);
+        if (msg.mimeType?.startsWith('image/') || msg.mimeType?.startsWith('video/')) {
+            const inner = msg.mimeType.startsWith('image/') ? `<img src="${url}">` : `<video src="${url}"></video><div class="absolute inset-0 flex items-center justify-center bg-black/25"><div class="w-10 h-10 rounded-full bg-black/65 text-white flex items-center justify-center"><i class="fa-solid fa-play ml-0.5"></i></div></div>`;
+            bubble.innerHTML = `${senderTag}${replyHTML}<div onclick="openLightbox('${msg.id}')" class="square-media-box">${inner}</div>
+                ${msg.caption ? `<p class="whitespace-pre-wrap break-words leading-snug px-1.5 pt-1.5 text-[14px]">${linkifyHTML(msg.caption)}</p>` : ''}
+                <div class="px-1.5 pt-1 pb-0.5 flex items-center justify-between text-[10px] text-slate-400"><span>${formatSize(msg.fileSize)}</span><div class="flex items-center gap-1"><span>${timeStr}</span>${isMe ? `<i id="tick-${msg.id}" class="${tickClass}"></i>` : ''}</div></div>${reactHTML}`;
+        } else {
+            const isPdf = msg.mimeType === 'application/pdf' || msg.fileName?.toLowerCase().endsWith('.pdf');
+            bubble.innerHTML = `${senderTag}${replyHTML}
+                <div onclick="openDocumentFile('${msg.id}')" class="cursor-pointer flex items-center justify-between gap-3 bg-black/25 hover:bg-black/35 px-3 py-2 rounded-xl min-w-[160px]">
+                    <div class="flex items-center gap-2.5"><i class="fa-solid ${isPdf ? 'fa-file-pdf text-rose-400' : 'fa-file-lines text-emerald-300'} text-lg"></i><span class="font-bold text-xs">${isPdf ? 'PDF' : escapeHTML((msg.fileName.split('.').pop() || 'FILE').toUpperCase().slice(0, 5))}</span></div>
+                    <a href="${url}" download="${escapeHTML(msg.fileName)}" onclick="event.stopPropagation()" class="w-7 h-7 bg-emerald-600 text-white rounded-full flex items-center justify-center shrink-0"><i class="fa-solid fa-download text-[11px]"></i></a>
+                </div>
+                ${msg.caption ? `<p class="whitespace-pre-wrap break-words leading-snug pt-1 text-[14px]">${linkifyHTML(msg.caption)}</p>` : ''}
+                <div class="pt-1 flex items-center justify-between text-[10px] text-slate-400 gap-3"><span>${formatSize(msg.fileSize)}</span><div class="flex items-center gap-1"><span>${timeStr}</span>${isMe ? `<i id="tick-${msg.id}" class="${tickClass}"></i>` : ''}</div></div>${reactHTML}`;
+        }
+    }
+    attachInteractionHandlers(wrapper, msg.id);
+    wrapper.appendChild(bubble); c.appendChild(wrapper);
+    if (animate) c.scrollTop = c.scrollHeight;
+}
+
+function showChatScreen() { document.getElementById('home-screen').style.display = 'none'; document.getElementById('chat-screen').style.display = 'grid'; syncAppHeight(); }
+function setStatus(text, color, showBtn = false) {
+    const t = document.getElementById('status-text'), d = document.getElementById('status-dot'), b = document.getElementById('status-reconnect-btn');
+    if (t) t.innerText = showBtn ? '' : text;
+    if (d) d.className = color === 'green' ? 'status-ring relative inline-flex rounded-full h-2 w-2 bg-emerald-400' : (color === 'red' || showBtn ? 'relative inline-flex rounded-full h-2 w-2 bg-rose-400' : 'status-ring relative inline-flex rounded-full h-2 w-2 bg-amber-400');
+    if (b) b.classList.toggle('hidden', !showBtn);
+}
+function toggleMenu() { document.getElementById('call-menu')?.classList.add('hidden'); document.getElementById('dropdown-menu')?.classList.toggle('hidden'); }
+function toggleCallMenu() { document.getElementById('dropdown-menu')?.classList.add('hidden'); document.getElementById('call-menu')?.classList.toggle('hidden'); }
+document.addEventListener('click', (e) => {
+    if (!e.target.closest('.relative')) { document.getElementById('dropdown-menu')?.classList.add('hidden'); document.getElementById('call-menu')?.classList.add('hidden'); }
+    if (!e.target.closest('#context-menu')) closeContextMenu();
+});
+function showTransferProgress(n, p) { document.getElementById('transfer-bar').classList.remove('hidden'); document.getElementById('transfer-filename').innerText = n; document.getElementById('transfer-percent').innerText = p + '%'; document.getElementById('transfer-progress').style.width = p + '%'; }
+function hideTransferProgress() { setTimeout(() => document.getElementById('transfer-bar').classList.add('hidden'), 600); }
+function escapeHTML(s) { return String(s).replace(/[&<>'"]/g, t => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[t])); }
+
+// ==============================================================================
+// CLEAN SLASH URL ROUTER ON PAGE LOAD
+// ==============================================================================
+window.addEventListener('DOMContentLoaded', async () => {
+    syncAppHeight();
+    await initDB();
+
+    const path = window.location.pathname;
+    const params = new URLSearchParams(window.location.search);
+
+    // 1. /drop/<hostId>?t=<token>&exp=<ms>&max=<MB> — Anonymous One-Time File Drop
+    if (path.startsWith('/drop/')) {
+        const hostId = decodeURIComponent(path.replace('/drop/', '').split('/')[0]);
+        enterDropUploadMode(hostId, params.get('t'), Number(params.get('exp') || 0), Number(params.get('max') || 10));
+        return;
+    }
+
+    // 2. /chats — Full-page Chats & Pinned list
+    if (path === '/chats') {
+        showChatScreen();
+        openHistoryModal();
+        return;
+    }
+
+    // 3. /room/<roomId> OR ?room=<roomId> — Direct Join without PIN
+    const roomFromPath = path.startsWith('/room/') ? decodeURIComponent(path.replace('/room/', '').split('/')[0]) : '';
+    const roomFromUrl = (roomFromPath || params.get('room') || '').trim();
+    if (roomFromUrl && roomFromUrl.startsWith('zap-') && roomFromUrl !== myPeerId) {
+        if (params.get('mode') === 'group') { roomMode = 'group'; localStorage.setItem('zap_room_mode', 'group'); }
+        localStorage.setItem('zap_partner_id', roomFromUrl);
+        localStorage.setItem('zap_paired', 'true');
+        setAppRoute(`/room/${encodeURIComponent(roomFromUrl)}`);
+        showChatScreen();
+        await loadMessagesFromDB(roomFromUrl);
+        bootPeerNetwork(false);
+        return;
+    }
+
+    // 4. Auto-open pinned chat or last active chat
+    const pinnedId = getPinnedPeerId();
+    if (pinnedId) {
+        const pe = getConnectionHistory().find(i => i.peerId === pinnedId);
+        if (pe) {
+            localStorage.setItem('zap_partner_id', pe.peerId);
+            localStorage.setItem('zap_peer_name', pe.name);
+            localStorage.setItem('zap_paired', 'true');
+            if (pe.avatar) localStorage.setItem('zap_peer_dp', pe.avatar);
+        }
+    }
+    if (localStorage.getItem('zap_paired') === 'true') {
+        showChatScreen();
+        const curName = localStorage.getItem('zap_peer_name');
+        if (curName) document.getElementById('peer-name-display').innerText = curName;
+        updatePeerAvatarUI(localStorage.getItem('zap_peer_dp') || '');
+        await loadMessagesFromDB();
+        bootPeerNetwork(false);
+    }
+});
+
+window.addEventListener('beforeunload', () => {
+    peersMap.forEach(v => { try { v.conn?.close(); } catch (e) {} });
+    if (peer) peer.destroy();
+});

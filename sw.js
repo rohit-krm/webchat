@@ -1,16 +1,16 @@
-const CACHE_NAME = 'zap-p2p-v23';
+const CACHE_NAME = 'zap-p2p-v24';
 const ASSETS = [
-    './',
-    './index.html',
-    './storage.js?v=23',
-    './webrtc.js?v=23',
-    './media.js?v=23',
-    './app.js?v=23',
-    './manifest.json'
+    '/',
+    '/index.html',
+    '/storage.js?v=24',
+    '/webrtc.js?v=24',
+    '/media.js?v=24',
+    '/app.js?v=24',
+    '/manifest.json'
 ];
 
 self.addEventListener('install', (e) => {
-    e.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS)));
+    e.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS)).catch(() => {}));
     self.skipWaiting();
 });
 
@@ -24,7 +24,8 @@ self.addEventListener('activate', (e) => {
 });
 
 self.addEventListener('fetch', (e) => {
+    if (e.request.url.includes('/api/')) return;
     e.respondWith(
-        fetch(e.request).catch(() => caches.match(e.request))
+        fetch(e.request).catch(() => caches.match(e.request).then(r => r || caches.match('/index.html')))
     );
 });

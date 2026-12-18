@@ -8,9 +8,8 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <title>Zap</title>
 
-    <link rel="manifest" href="manifest.json">
-    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0%25' y1='0%25' x2='100%25' y2='100%25'%3E%3Cstop offset='0%25' stop-color='%23059669'/%3E%3Cstop offset='100%25' stop-color='%23064e3b'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='512' height='512' rx='120' fill='url(%23g)'/%3E%3Cpath d='M288 64L128 288h112l-16 160 160-224H272l16-160z' fill='%23ffffff'/%3E%3C/svg%3E">
-    <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='110' fill='%23059669'/%3E%3Cpath d='M288 64L128 288h112l-16 160 160-224H272l16-160z' fill='%23ffffff'/%3E%3C/svg%3E">
+    <link rel="manifest" href="/manifest.json">
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='120' fill='%23059669'/%3E%3Cpath d='M288 64L128 288h112l-16 160 160-224H272l16-160z' fill='%23ffffff'/%3E%3C/svg%3E">
 
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
@@ -26,586 +25,369 @@
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
             background-color: #0f172a;
         }
-        #app-shell {
-            position: fixed; inset: 0; width: 100%; height: 100%; overflow: hidden;
-        }
-        #chat-screen {
-            display: none;
-            grid-template-rows: auto 1fr auto;
-            width: 100%; height: 100%; max-width: 672px; margin: 0 auto;
-            background: #ffffff; overflow: hidden; position: relative;
-        }
-        #scanner-modal {
-            display: none; position: fixed; inset: 0; background: #000000;
-            z-index: 60; flex-direction: column;
-        }
-        #qr-dialog {
-            display: none; position: fixed; inset: 0;
-            background: rgba(2, 6, 23, 0.80); backdrop-filter: blur(4px);
-            z-index: 55; align-items: center; justify-content: center; padding: 16px;
-        }
-        #qr-reader video { width: 100% !important; height: auto !important; border-radius: 16px; object-fit: cover; }
-.chat-bg {
-            background-color: #0b1120;
-            background-image:
-                radial-gradient(circle at 20% 20%, rgba(16, 185, 129, 0.08) 0%, transparent 40%),
-                radial-gradient(circle at 80% 80%, rgba(99, 102, 241, 0.10) 0%, transparent 42%);
-        }
-        .plush-header {
-            background: rgba(15, 23, 42, 0.92);
-            backdrop-filter: blur(16px);
-            border-bottom: 1px solid rgba(148, 163, 184, 0.16);
-        }
-        .plush-btn {
-            background: rgba(255, 255, 255, 0.09);
-            color: #e2e8f0;
-            border: 1px solid rgba(255, 255, 255, 0.12);
-        }
-        .plush-btn:hover {
-            background: rgba(255, 255, 255, 0.16);
-            color: #ffffff;
-        }
+        #app-shell { position: fixed; inset: 0; width: 100%; height: 100%; overflow: hidden; }
+        #chat-screen { display: none; grid-template-rows: auto 1fr auto; width: 100%; height: 100%; max-width: 672px; margin: 0 auto; overflow: hidden; position: relative; }
+        #scanner-modal { display: none; position: fixed; inset: 0; background: #000; z-index: 60; flex-direction: column; }
+        #qr-dialog { display: none; position: fixed; inset: 0; background: rgba(2,6,23,.82); backdrop-filter: blur(4px); z-index: 55; align-items: center; justify-content: center; padding: 16px; }
+        .chat-bg { background-color: #0b1120; background-image: radial-gradient(circle at 20% 20%, rgba(16,185,129,.08) 0%, transparent 40%), radial-gradient(circle at 80% 80%, rgba(99,102,241,.08) 0%, transparent 42%); }
+        .plush-header { background: #0f172a; border-bottom: 1px solid rgba(148,163,184,.16); padding-top: max(10px, env(safe-area-inset-top)); }
+        .plush-btn { background: rgba(255,255,255,.09); color: #e2e8f0; border: 1px solid rgba(255,255,255,.12); }
+        .plush-btn:hover { background: rgba(255,255,255,.16); color: #fff; }
         .plush-btn:active { transform: scale(0.92); }
-        .plush-dock {
-            background: rgba(15, 23, 42, 0.96);
-            backdrop-filter: blur(16px);
-            border-top: 1px solid rgba(148, 163, 184, 0.16);
-        }
-        .plush-input-pill {
-            background: rgba(30, 41, 59, 0.95);
-            border: 1px solid rgba(148, 163, 184, 0.22);
-        }
-        .plush-input-pill textarea {
-            color: #f8fafc !important;
-        }
-        .plush-input-pill textarea::placeholder {
-            color: #94a3b8 !important;
-        }
-        .bubble-in-plush {
-            background: #1e293b !important;
-            color: #f1f5f9 !important;
-            border: 1px solid rgba(148, 163, 184, 0.18);
-            border-radius: 18px !important;
-        }
-        .bubble-out-plush {
-            background: linear-gradient(135deg, #059669, #047857) !important;
-            color: #ffffff !important;
-            border: 1px solid rgba(52, 211, 153, 0.25);
-            border-radius: 18px !important;
-        }
-        .bubble-out-plush .text-slate-500,
-        .bubble-out-plush .text-slate-400 {
-            color: rgba(209, 250, 229, 0.85) !important;
-        }
-        .bubble-out-plush .chat-link {
-            color: #a7f3d0 !important;
-        }
-        .plush-avatar {
-            box-shadow: 0 0 0 2px rgba(52, 211, 153, 0.45);
-        }
-        .square-media-box {
-            width: 170px !important; height: 170px !important;
-            max-width: 170px !important; max-height: 170px !important;
-            border-radius: 14px; overflow: hidden; position: relative;
-            background: #0f172a; cursor: pointer;
-        }
-        .square-media-box img, .square-media-box video {
-            width: 170px !important; height: 170px !important;
-            object-fit: cover !important; object-position: center 15%; display: block;
-        }
-        .album-grid {
-            width: 196px !important; height: 196px !important;
-            display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr;
-            gap: 2.5px; border-radius: 14px; overflow: hidden; background: #0f172a; cursor: pointer;
-        }
+        .plush-dock { background: #0f172a; border-top: 1px solid rgba(148,163,184,.16); }
+        .plush-input-pill { background: #1e293b; border: 1px solid rgba(148,163,184,.22); }
+        .bubble-in-plush { background: #1e293b; color: #f1f5f9; border: 1px solid rgba(148,163,184,.16); }
+        .bubble-out-plush { background: linear-gradient(135deg,#059669,#047857); color: #fff; border: 1px solid rgba(52,211,153,.25); }
+        .bubble-out-plush .chat-link { color: #a7f3d0; }
+        .chat-link { color: #38bdf8; text-decoration: underline; word-break: break-all; }
+        .square-media-box { width: 170px !important; height: 170px !important; border-radius: 14px; overflow: hidden; position: relative; background: #0f172a; cursor: pointer; }
+        .square-media-box img, .square-media-box video { width: 170px !important; height: 170px !important; object-fit: cover !important; object-position: center 15%; display: block; }
+        .album-grid { width: 196px !important; height: 196px !important; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 2.5px; border-radius: 14px; overflow: hidden; background: #0f172a; cursor: pointer; }
         .album-grid.count-2 { grid-template-rows: 1fr; }
         .album-cell { position: relative; width: 100%; height: 100%; overflow: hidden; background: #1e293b; }
         .album-cell.span-row { grid-row: span 2; }
         .album-cell img { width: 100%; height: 100%; object-fit: cover; object-position: center 15%; display: block; }
-        .chat-link {
-            color: #38bdf8; text-decoration: underline; word-break: break-all; font-weight: 500;
-        }
-        .chat-link:hover { color: #7dd3fc; }
-        #qrcode-container {
-            width: 228px; height: 228px; margin: 0 auto;
-            display: flex; align-items: center; justify-content: center;
-        }
-        #qrcode-container > * {
-            max-width: 200px !important; max-height: 200px !important;
-        }
+        @keyframes pulse-ring { 0% { transform: scale(.8); opacity: .8; } 100% { transform: scale(2.2); opacity: 0; } }
+        .status-ring::before { content: ''; position: absolute; inset: 0; border-radius: 9999px; background-color: inherit; animation: pulse-ring 1.8s infinite; }
+        @keyframes msgPop { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+        .msg-animate { animation: msgPop .16s ease-out forwards; }
+        .msg-selected .bubble-card { outline: 2.5px solid #10b981; }
+        .msg-row-selected { background: rgba(16,185,129,.12); border-radius: 14px; }
+        #qrcode-container { width: 220px; height: 220px; margin: 0 auto; display: flex; align-items: center; justify-content: center; }
         ::-webkit-scrollbar { width: 4px; height: 4px; }
-        ::-webkit-scrollbar-thumb { background: rgba(0,0,0,0.2); border-radius: 10px; }
+        ::-webkit-scrollbar-thumb { background: rgba(255,255,255,.15); border-radius: 10px; }
     </style>
 </head>
 <body class="select-none">
+<div id="app-shell">
 
-    <div id="app-shell">
-        <!-- 1. HOME SCREEN -->
-        <div id="home-screen" class="w-full h-full flex flex-col items-center justify-between p-6 bg-gradient-to-b from-slate-900 via-emerald-950 to-slate-950 text-white">
-            <div class="w-full max-w-sm flex justify-end pt-1">
-                <button type="button" id="install-btn" onclick="installPWA()" class="hidden bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 px-3.5 py-1.5 rounded-full text-xs font-medium flex items-center gap-1.5 hover:bg-emerald-500/30 transition">
-                    <i class="fa-solid fa-download"></i> Install
-                </button>
-            </div>
-
-            <div class="w-full max-w-sm text-center space-y-6 my-auto">
-                <div class="relative w-20 h-20 mx-auto">
-                    <div class="absolute inset-0 bg-emerald-500 rounded-3xl blur-xl opacity-40 animate-pulse"></div>
-                    <div class="relative w-20 h-20 bg-gradient-to-br from-emerald-400 to-emerald-700 text-white rounded-3xl flex items-center justify-center text-4xl shadow-2xl border border-emerald-300/30">
-                        <i class="fa-solid fa-bolt"></i>
-                    </div>
-                </div>
-
-                <div>
-                    <h1 class="text-3xl font-extrabold tracking-tight text-white">Zap</h1>
-                    <div class="mt-3 inline-flex items-center gap-2 bg-white/10 backdrop-blur-md border border-white/15 px-4 py-1.5 rounded-full text-xs">
-                        <span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
-                        <span id="my-device-label" class="font-bold text-amber-300 tracking-wide">Apex-King</span>
-                    </div>
-                </div>
-
-                <div class="space-y-3 pt-2">
-                    <button type="button" id="go-to-chatroom-btn" onclick="goToActiveChatroom()" class="hidden w-full py-3.5 bg-indigo-600/90 hover:bg-indigo-500 active:scale-[0.98] transition-all text-white font-bold rounded-2xl shadow-lg border border-indigo-400/40 flex items-center justify-center gap-2.5 text-sm">
-                        <i class="fa-solid fa-arrow-right-to-bracket"></i> <span id="go-to-chatroom-label">Go to your chatroom</span>
-                    </button>
-                    <button type="button" onclick="startCreateRoom()" class="w-full py-4 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 active:scale-[0.98] transition-all text-white font-bold rounded-2xl shadow-lg shadow-emerald-900/50 flex items-center justify-center gap-3 text-base">
-                        <i class="fa-solid fa-plus-circle text-lg"></i> Create New Room
-                    </button>
-                    <button type="button" onclick="startScanQR()" class="w-full py-4 bg-white/10 hover:bg-white/15 active:scale-[0.98] backdrop-blur-md border border-white/15 transition-all text-white font-semibold rounded-2xl flex items-center justify-center gap-3 text-base">
-                        <i class="fa-solid fa-qrcode text-lg text-emerald-400"></i> Scan QR
-                    </button>
-                </div>
-            </div>
-            <div class="h-2"></div>
-        </div>
-
-        <!-- 2. CHAT SCREEN -->
-        <div id="chat-screen" class="shadow-2xl">
-            <!-- Normal Header -->
-            <header id="normal-header" class="plush-header text-white px-3.5 py-2.5 flex items-center justify-between z-20" style="padding-top: max(10px, env(safe-area-inset-top));">
-                <div class="flex items-center gap-3 min-w-0 cursor-pointer" onclick="openProfileModal()" title="Edit My Profile">
-                    <div class="plush-avatar relative w-10 h-10 rounded-full bg-gradient-to-tr from-sky-300 via-indigo-300 to-purple-300 p-[2px] shrink-0 overflow-hidden">
-                        <div class="w-full h-full rounded-full bg-slate-900 flex items-center justify-center text-amber-300 font-bold text-xs overflow-hidden">
-                            <img id="peer-avatar-img" src="" alt="" class="hidden w-full h-full object-cover">
-                            <i id="peer-avatar-icon" class="fa-solid fa-crown"></i>
-                        </div>
-                    </div>
-                    <div class="min-w-0">
-                        <h2 id="peer-name-display" class="font-bold text-sm leading-tight truncate text-white">Waiting...</h2>
-                        <div class="flex items-center gap-1.5 text-[11px] text-indigo-100/90 mt-0.5">
-                            <span class="relative flex h-2 w-2 shrink-0">
-                                <span id="status-dot" class="status-ring relative inline-flex rounded-full h-2 w-2 bg-amber-400"></span>
-                            </span>
-                            <span id="status-text" class="truncate font-medium">Connecting...</span>
-                            <button type="button" id="status-reconnect-btn" onclick="event.stopPropagation(); triggerFastReconnect();" class="hidden bg-indigo-500/80 hover:bg-indigo-400 text-white text-[10px] font-bold px-2 py-0.5 rounded-full shadow transition active:scale-95">
-                                Reconnect
-                            </button>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="flex items-center gap-1.5 shrink-0">
-                    <!-- Quick Refresh Button -->
-                    <button type="button" id="header-refresh-btn" onclick="manualRefreshConnection()" title="Quick Refresh" class="plush-btn w-9 h-9 rounded-full flex items-center justify-center transition">
-                        <i id="header-refresh-icon" class="fa-solid fa-arrows-rotate text-sm"></i>
-                    </button>
-
-                    <!-- Call Dropdown Button -->
-                    <div class="relative">
-                        <button type="button" id="header-call-btn" onclick="toggleCallMenu()" title="Call" class="plush-btn w-9 h-9 rounded-full flex items-center justify-center transition">
-                            <i class="fa-solid fa-phone text-sm"></i>
-                        </button>
-                        <div id="call-menu" class="hidden absolute right-0 mt-2 w-44 bg-white rounded-2xl shadow-2xl border border-slate-100 py-1.5 text-slate-700 z-30">
-                            <button type="button" onclick="startOutgoingCall('video')" class="w-full text-left px-4 py-2.5 text-sm hover:bg-indigo-50 font-medium flex items-center gap-2.5 text-slate-800">
-                                <i class="fa-solid fa-video text-indigo-600"></i> Video Call
-                            </button>
-                            <button type="button" onclick="startOutgoingCall('audio')" class="w-full text-left px-4 py-2.5 text-sm hover:bg-indigo-50 font-medium flex items-center gap-2.5 text-slate-800 border-t border-slate-100">
-                                <i class="fa-solid fa-phone text-indigo-600"></i> Audio Call
-                            </button>
-                        </div>
-                    </div>
-
-                    <button type="button" onclick="openQRModal()" title="Show QR" class="plush-btn w-9 h-9 rounded-full flex items-center justify-center transition">
-                        <i class="fa-solid fa-qrcode text-sm"></i>
-                    </button>
-
-                    <div class="relative">
-                        <button type="button" onclick="toggleMenu()" class="plush-btn w-9 h-9 rounded-full flex items-center justify-center transition">
-                            <i class="fa-solid fa-ellipsis-vertical text-sm"></i>
-                        </button>
-                        <div id="dropdown-menu" class="hidden absolute right-0 mt-2 w-48 bg-slate-900/95 backdrop-blur-xl rounded-2xl shadow-2xl border border-slate-700/70 py-1.5 text-slate-100 z-30">
-                            <button type="button" onclick="openProfileModal()" class="w-full text-left px-4 py-2.5 text-sm hover:bg-white/10 font-medium flex items-center gap-2.5">
-                                <i class="fa-solid fa-user-pen text-emerald-400"></i> My Profile
-                            </button>
-                            <button type="button" onclick="openHistoryModal()" class="w-full text-left px-4 py-2.5 text-sm hover:bg-white/10 font-medium flex items-center gap-2.5">
-                                <i class="fa-solid fa-comments text-sky-400"></i> Chats &amp; Pinned
-                            </button>
-                            <button type="button" onclick="startNewConnection()" class="w-full text-left px-4 py-2.5 text-sm hover:bg-white/10 font-medium flex items-center gap-2.5">
-                                <i class="fa-solid fa-user-plus text-emerald-400"></i> New Room
-                            </button>
-                            <button type="button" id="menu-install-btn" onclick="installPWA()" class="hidden w-full text-left px-4 py-2.5 text-sm text-emerald-300 hover:bg-white/10 font-medium flex items-center gap-2.5">
-                                <i class="fa-solid fa-mobile-screen-button"></i> Install App
-                            </button>
-                            <button type="button" onclick="clearChatOnly()" class="w-full text-left px-4 py-2.5 text-sm text-amber-300 hover:bg-amber-500/15 font-medium flex items-center gap-2.5 border-t border-slate-700/70 mt-1">
-                                <i class="fa-solid fa-broom"></i> Clear Chat
-                            </button>
-                            <button type="button" onclick="deleteCurrentChat()" class="w-full text-left px-4 py-2.5 text-sm text-rose-400 hover:bg-rose-500/15 font-medium flex items-center gap-2.5">
-                                <i class="fa-solid fa-trash-can"></i> Delete Chat
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            </header>
-
-            <!-- Multi-Select Header -->
-            <header id="selection-header" class="hidden bg-emerald-950 text-white px-3 py-2.5 flex items-center justify-between shadow-md z-30">
-                <div class="flex items-center gap-3">
-                    <button type="button" onclick="exitSelectionMode()" class="w-8 h-8 rounded-full hover:bg-white/10 flex items-center justify-center">
-                        <i class="fa-solid fa-arrow-left"></i>
-                    </button>
-                    <span id="selected-count" class="font-bold text-base">1</span>
-                </div>
-
-                <div id="quick-reactions" class="flex items-center gap-1 bg-white/10 px-2 py-1 rounded-full text-sm">
-                    <button type="button" onclick="sendReaction('❤️')" class="hover:scale-125 transition px-1">❤️</button>
-                    <button type="button" onclick="sendReaction('👍')" class="hover:scale-125 transition px-1">👍</button>
-                    <button type="button" onclick="sendReaction('😂')" class="hover:scale-125 transition px-1">😂</button>
-                    <button type="button" onclick="sendReaction('😮')" class="hover:scale-125 transition px-1">😮</button>
-                    <button type="button" onclick="sendReaction('🙏')" class="hover:scale-125 transition px-1">🙏</button>
-                </div>
-
-                <div class="flex items-center gap-1">
-                    <button type="button" id="sel-reply-btn" onclick="replySelected()" title="Reply" class="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center">
-                        <i class="fa-solid fa-reply text-sm"></i>
-                    </button>
-                    <button type="button" id="sel-copy-btn" onclick="copySelectedItems()" title="Copy Separately (Max 6)" class="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center text-amber-300">
-                        <i class="fa-regular fa-copy text-base"></i>
-                    </button>
-                    <button type="button" id="sel-download-btn" onclick="downloadSelectedMedia()" title="Download" class="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center">
-                        <i class="fa-solid fa-download text-sm"></i>
-                    </button>
-                    <button type="button" onclick="deleteSelectedItems()" title="Delete" class="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center text-red-400">
-                        <i class="fa-solid fa-trash text-sm"></i>
-                    </button>
-                </div>
-            </header>
-
-            <!-- Messages Stream -->
-            <main id="messages-container" class="overflow-y-auto overscroll-contain p-3 space-y-2 chat-bg min-h-0"></main>
-
-            <!-- Bottom Dock -->
-            <div class="plush-dock z-20">
-                <!-- WhatsApp-Style Pending Attachment Tray (For Pasted or Selected Files/Images before sending with caption) -->
-                <div id="attachment-tray" class="hidden bg-slate-900 text-white px-3 py-2 border-b border-slate-700">
-                    <div class="flex items-center justify-between mb-1.5">
-                        <span id="attachment-count-label" class="text-[11px] font-semibold text-emerald-300">0 attached</span>
-                        <button type="button" onclick="clearPendingAttachments()" class="text-[11px] text-slate-400 hover:text-red-400">
-                            Clear all
-                        </button>
-                    </div>
-                    <div id="attachment-preview-strip" class="flex items-center gap-2 overflow-x-auto pb-1"></div>
-                </div>
-
-                <!-- Reply Quote Bar -->
-                <div id="reply-bar" class="hidden bg-white/90 px-3 py-1.5 border-b border-slate-200 flex items-center justify-between gap-2">
-                    <div class="border-l-4 border-emerald-600 pl-2.5 min-w-0 flex-1">
-                        <div id="reply-sender" class="text-[11px] font-bold text-emerald-700"></div>
-                        <div id="reply-preview" class="text-xs text-slate-600 truncate"></div>
-                    </div>
-                    <button type="button" onclick="cancelReply()" class="p-1 text-slate-400 hover:text-slate-600">
-                        <i class="fa-solid fa-xmark"></i>
-                    </button>
-                </div>
-
-                <!-- Transfer Progress Bar -->
-                <div id="transfer-bar" class="hidden bg-emerald-950 text-white px-4 py-1.5 border-b border-emerald-800">
-                    <div class="flex justify-between text-xs font-medium mb-1">
-                        <span id="transfer-filename" class="truncate max-w-[210px] text-emerald-200">Sending...</span>
-                        <span id="transfer-percent" class="font-bold text-amber-300">0%</span>
-                    </div>
-                    <div class="w-full bg-emerald-900 rounded-full h-1.5 overflow-hidden">
-                        <div id="transfer-progress" class="bg-gradient-to-r from-emerald-400 to-amber-300 h-1.5 rounded-full transition-all duration-150" style="width: 0%"></div>
-                    </div>
-                </div>
-
-                <!-- Input Controls -->
-                <footer class="px-2 py-2 flex items-end gap-1.5">
-                    <input type="file" id="camera-input" accept="image/*" capture="environment" class="hidden" onchange="handleFileSelect(event)">
-                    <input type="file" id="gallery-input" accept="image/*,video/*" multiple class="hidden" onchange="handleFileSelect(event)">
-                    <input type="file" id="file-input" accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip,.rar,.7z,.apk,.mp3,.wav,.m4a,.json,.html,.css,.js,application/*,text/*,audio/*" multiple class="hidden" onchange="handleFileSelect(event)">
-
-                    <button type="button" onclick="document.getElementById('file-input').click()" title="Attach Files (Max 1GB)" class="plush-btn w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition">
-                        <i class="fa-solid fa-paperclip text-lg"></i>
-                    </button>
-
-                    <button type="button" onclick="openCameraOrGallery()" title="Gallery / Camera" class="plush-btn w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition">
-                        <i class="fa-solid fa-camera text-lg"></i>
-                    </button>
-
-                    <div class="plush-input-pill flex-1 min-w-0 rounded-full px-3.5 py-1.5 flex items-center gap-1.5">
-                        <textarea id="msg-input" rows="1" placeholder="Message or paste image..." autocomplete="off"
-                            oninput="handleInputTyping(this)"
-                            onkeydown="if(event.key==='Enter' && !event.shiftKey){ event.preventDefault(); sendText(); }"
-                            class="flex-1 min-w-0 bg-transparent text-[15px] text-slate-800 focus:outline-none resize-none max-h-24 py-1 leading-snug"></textarea>
-
-                        <button type="button" id="mic-btn" onclick="toggleSpeechToText()" title="Voice to Text" class="w-8 h-8 rounded-full text-slate-500 hover:bg-slate-100 flex items-center justify-center shrink-0 transition">
-                            <i id="mic-icon" class="fa-solid fa-microphone text-base"></i>
-                        </button>
-                    </div>
-
-                    <button type="button" onclick="sendText()" class="plush-btn w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition">
-                        <i class="fa-solid fa-paper-plane text-sm"></i>
-                    </button>
-                </footer>
-            </div>
-        </div>
-    </div>
-
-    <!-- ALBUM GALLERY MODAL -->
-    <div id="album-modal" class="hidden fixed inset-0 bg-slate-950/95 z-40 flex flex-col">
-        <div class="px-4 py-3 flex items-center justify-between text-white bg-slate-900 border-b border-white/10">
-            <div class="flex items-center gap-3">
-                <button type="button" onclick="closeAlbumModal()" class="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center">
-                    <i class="fa-solid fa-arrow-left"></i>
-                </button>
-                <div>
-                    <div id="album-modal-title" class="font-bold text-sm">Photos</div>
-                    <div id="album-modal-sub" class="text-[11px] text-slate-400"></div>
-                </div>
-            </div>
-            <div class="flex items-center gap-2">
-                <button type="button" onclick="copyCurrentAlbumSeparately()" class="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-xs font-semibold flex items-center gap-1.5 text-amber-300">
-                    <i class="fa-regular fa-copy"></i> Copy All
-                </button>
-                <button type="button" onclick="downloadCurrentAlbum()" class="px-3 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold flex items-center gap-1.5">
-                    <i class="fa-solid fa-download"></i> Save All
-                </button>
-            </div>
-        </div>
-        <div id="album-grid-list" class="flex-1 overflow-y-auto p-3 grid grid-cols-2 sm:grid-cols-3 gap-2.5 content-start"></div>
-    </div>
-
-    <!-- LIGHTBOX MODAL -->
-    <div id="lightbox-modal" class="hidden fixed inset-0 bg-black/95 z-50 flex flex-col">
-        <div class="px-4 py-3 flex items-center justify-between text-white bg-black/60 border-b border-white/10">
-            <div class="min-w-0 pr-3 flex items-center gap-2">
-                <span id="lb-counter" class="hidden text-xs font-bold text-emerald-400"></span>
-                <span id="lb-meta" class="text-xs font-semibold text-slate-300"></span>
-            </div>
-            <div class="flex items-center gap-2 shrink-0">
-                <button type="button" id="lb-copy-btn" onclick="copyLightboxImage()" class="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-xs font-semibold flex items-center gap-1.5">
-                    <i class="fa-regular fa-copy"></i> Copy
-                </button>
-                <a id="lb-download-btn" href="#" download class="w-9 h-9 rounded-full bg-emerald-600 hover:bg-emerald-500 flex items-center justify-center text-white">
-                    <i class="fa-solid fa-download text-sm"></i>
-                </a>
-                <button type="button" onclick="closeLightbox()" class="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center">
-                    <i class="fa-solid fa-xmark"></i>
-                </button>
-            </div>
-        </div>
-        <div id="lb-stage" class="relative flex-1 flex items-center justify-center p-3 overflow-hidden" onclick="if(event.target===this) closeLightbox()"></div>
-    </div>
-
-    <!-- CONTEXT MENU -->
-    <div id="context-menu" class="hidden fixed bg-white rounded-xl shadow-2xl border border-slate-200 py-1.5 w-44 text-slate-700 text-sm z-50">
-        <button type="button" onclick="ctxAction('select')" class="w-full text-left px-3.5 py-2 hover:bg-slate-100 flex items-center gap-2.5">
-            <i class="fa-regular fa-square-check text-emerald-600"></i> Select
-        </button>
-        <button type="button" id="ctx-copy-btn" onclick="ctxAction('copy')" class="w-full text-left px-3.5 py-2 hover:bg-slate-100 flex items-center gap-2.5">
-            <i class="fa-regular fa-copy text-amber-600"></i> Copy
-        </button>
-        <button type="button" id="ctx-download-btn" onclick="ctxAction('download')" class="w-full text-left px-3.5 py-2 hover:bg-slate-100 flex items-center gap-2.5">
-            <i class="fa-solid fa-download text-emerald-600"></i> Download
-        </button>
-        <button type="button" onclick="ctxAction('reply')" class="w-full text-left px-3.5 py-2 hover:bg-slate-100 flex items-center gap-2.5">
-            <i class="fa-solid fa-reply text-slate-500"></i> Reply
-        </button>
-        <button type="button" onclick="ctxAction('delete')" class="w-full text-left px-3.5 py-2 hover:bg-red-50 text-red-600 flex items-center gap-2.5 border-t border-slate-100">
-            <i class="fa-solid fa-trash"></i> Delete
-        </button>
-    </div>
-
-    <!-- TOAST -->
-    <div id="toast" class="hidden fixed top-16 left-1/2 -translate-x-1/2 bg-slate-900/95 text-white text-xs font-medium px-4 py-2 rounded-full shadow-xl border border-white/10 z-50"></div>
-
-        <!-- WHATSAPP-STYLE P2P AUDIO / VIDEO CALL OVERLAY -->
-    <div id="call-modal" class="hidden fixed inset-0 bg-slate-950 z-50 flex flex-col justify-between text-white select-none">
-        <!-- Remote Full-Screen Video (visible in Video Call) -->
-        <video id="remote-video" autoplay playsinline class="hidden absolute inset-0 w-full h-full object-cover bg-black"></video>
-
-        <!-- Picture-in-Picture Local Video -->
-        <video id="local-video" autoplay playsinline muted class="hidden absolute top-20 right-4 w-28 h-40 sm:w-32 sm:h-48 rounded-2xl object-cover bg-slate-900 border-2 border-white/25 shadow-2xl z-20"></video>
-
-        <!-- Top Caller Info Overlay -->
-        <div class="relative z-10 pt-10 pb-6 px-6 text-center bg-gradient-to-b from-black/75 via-black/35 to-transparent">
-            <div class="inline-flex items-center gap-1.5 bg-white/10 backdrop-blur-md px-3 py-1 rounded-full text-[11px] text-emerald-300 font-medium mb-4">
-                <i class="fa-solid fa-lock text-[10px]"></i> Local P2P Encrypted
-            </div>
-            <div id="call-avatar-wrap" class="w-24 h-24 rounded-full bg-gradient-to-tr from-amber-400 to-emerald-500 p-[3px] mx-auto mb-3 shadow-2xl">
-                <div class="w-full h-full rounded-full bg-slate-900 flex items-center justify-center text-amber-300 text-3xl">
-                    <i class="fa-solid fa-crown"></i>
-                </div>
-            </div>
-            <h3 id="call-peer-name" class="text-2xl font-bold tracking-tight text-white">Partner</h3>
-            <p id="call-status-label" class="text-sm text-emerald-300 font-medium mt-1">Calling...</p>
-            <p id="call-timer-label" class="hidden text-sm font-mono text-white/90 mt-1">00:00</p>
-        </div>
-
-        <!-- Bottom Call Controls -->
-        <div class="relative z-10 pb-10 pt-6 px-6 bg-gradient-to-t from-black/85 via-black/45 to-transparent">
-            <!-- Incoming Call Accept / Reject Controls -->
-            <div id="incoming-call-controls" class="hidden flex items-center justify-center gap-12">
-                <button type="button" onclick="rejectIncomingCall()" class="w-16 h-16 rounded-full bg-red-600 hover:bg-red-500 active:scale-90 text-white text-2xl flex items-center justify-center shadow-xl transition">
-                    <i class="fa-solid fa-phone-slash"></i>
-                </button>
-                <button type="button" onclick="acceptIncomingCall()" class="w-16 h-16 rounded-full bg-emerald-500 hover:bg-emerald-400 active:scale-90 text-white text-2xl flex items-center justify-center shadow-xl animate-bounce transition">
-                    <i id="incoming-accept-icon" class="fa-solid fa-phone"></i>
-                </button>
-            </div>
-
-            <!-- Active / Outgoing Call Controls -->
-            <div id="active-call-controls" class="flex items-center justify-center gap-5">
-                <button type="button" id="btn-toggle-mic" onclick="toggleCallMic()" title="Mute / Unmute" class="w-13 h-13 w-14 h-14 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md text-white text-lg flex items-center justify-center transition">
-                    <i id="icon-call-mic" class="fa-solid fa-microphone"></i>
-                </button>
-                <button type="button" id="btn-toggle-cam" onclick="toggleCallCam()" title="Camera On / Off" class="w-14 h-14 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md text-white text-lg flex items-center justify-center transition">
-                    <i id="icon-call-cam" class="fa-solid fa-video"></i>
-                </button>
-                <button type="button" id="btn-switch-cam" onclick="switchCallCamera()" title="Switch Camera" class="w-14 h-14 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md text-white text-lg flex items-center justify-center transition">
-                    <i class="fa-solid fa-camera-rotate"></i>
-                </button>
-                <button type="button" onclick="endActiveCall(true)" title="End Call" class="w-16 h-16 rounded-full bg-red-600 hover:bg-red-500 active:scale-90 text-white text-xl flex items-center justify-center shadow-xl transition">
-                    <i class="fa-solid fa-phone-slash"></i>
-                </button>
-            </div>
-        </div>
-    </div>
-
-    <!-- QR SCANNER OVERLAY -->
-    <div id="scanner-modal">
-        <div class="p-4 flex justify-between items-center text-white bg-slate-900 border-b border-white/10">
-            <span class="font-semibold text-sm flex items-center gap-2">
-                <i class="fa-solid fa-qrcode text-emerald-400"></i> Scan QR
-            </span>
-            <button type="button" onclick="stopScanQR()" class="w-9 h-9 rounded-full bg-white/10 flex items-center justify-center">
-                <i class="fa-solid fa-xmark"></i>
+    <!-- 1. HOME SCREEN -->
+    <div id="home-screen" class="w-full h-full flex flex-col items-center justify-between p-6 bg-[#0b1120] text-white">
+        <div class="w-full max-w-sm flex justify-end pt-1">
+            <button type="button" id="install-btn" onclick="installPWA()" class="hidden bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 px-3.5 py-1.5 rounded-full text-xs font-medium flex items-center gap-1.5">
+                <i class="fa-solid fa-download"></i> Install
             </button>
         </div>
-        <div class="flex-1 flex flex-col items-center justify-center bg-black p-4">
-            <div id="qr-reader" class="w-full max-w-sm overflow-hidden rounded-2xl"></div>
-            <p id="scanner-status" class="text-xs text-slate-400 mt-4 text-center"></p>
-        </div>
-    </div>
 
-        <!-- MY PROFILE & DP EDIT MODAL -->
-    <div id="profile-modal" class="hidden fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-4" onclick="if(event.target===this) closeProfileModal()">
-        <div class="bg-slate-900 border border-indigo-300/30 rounded-3xl p-6 max-w-xs w-full text-center shadow-2xl space-y-4 text-white">
-            <h3 class="font-bold text-lg text-indigo-100">My Profile</h3>
-            <p class="text-[11px] text-indigo-200/70 -mt-2">Saved locally &amp; synced to partner</p>
-            <div class="relative w-24 h-24 mx-auto">
-                <div class="plush-avatar w-24 h-24 rounded-full overflow-hidden bg-slate-800 flex items-center justify-center text-3xl text-amber-300">
-                    <img id="my-profile-dp-preview" src="" alt="" class="hidden w-full h-full object-cover">
-                    <i id="my-profile-dp-icon" class="fa-solid fa-crown"></i>
-                </div>
-                <input type="file" id="dp-file-input" accept="image/*" class="hidden" onchange="handleMyDPSelect(event)">
-                <button type="button" onclick="document.getElementById('dp-file-input').click()" title="Change DP" class="plush-btn absolute bottom-0 right-0 w-8 h-8 rounded-full flex items-center justify-center text-xs">
-                    <i class="fa-solid fa-camera"></i>
-                </button>
-            </div>
-            <button type="button" onclick="removeMyDP()" class="text-[11px] text-red-300 hover:text-red-200 underline">Remove DP</button>
-            <div class="text-left">
-                <label class="text-[11px] text-indigo-200 font-semibold ml-1">Display Name</label>
-                <input id="my-profile-name-input" type="text" maxlength="24" placeholder="Enter your name..." class="mt-1 w-full bg-slate-800 border border-indigo-300/30 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-purple-400">
-            </div>
-            <div class="flex gap-2 pt-1">
-                <button type="button" onclick="closeProfileModal()" class="flex-1 py-2.5 bg-white/10 hover:bg-white/20 text-white font-semibold rounded-xl text-sm transition">Cancel</button>
-                <button type="button" onclick="saveMyProfile()" class="flex-1 py-2.5 bg-gradient-to-r from-indigo-500 to-purple-500 hover:from-indigo-400 hover:to-purple-400 text-white font-bold rounded-xl text-sm transition">Save</button>
-            </div>
-        </div>
-    </div>
-
-    <!-- CHATS & PINNED FULL-PAGE VIEW -->
-    <div id="history-modal" class="hidden fixed inset-0 bg-[#0b1120] z-50 flex flex-col text-white">
-        <header class="bg-slate-900/95 border-b border-slate-700/60 px-4 py-3 flex items-center justify-between max-w-2xl w-full mx-auto">
-            <div class="flex items-center gap-3">
-                <button type="button" onclick="closeHistoryModal()" class="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition">
-                    <i class="fa-solid fa-arrow-left text-sm"></i>
-                </button>
-                <div>
-                    <h3 class="font-bold text-base text-white leading-tight">Chats &amp; Pinned</h3>
-                    <p class="text-[11px] text-slate-400">Tap any chat to open</p>
-                </div>
-            </div>
-            <button type="button" onclick="closeHistoryModal(); startNewConnection();" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold flex items-center gap-1.5 transition shadow">
-                <i class="fa-solid fa-plus"></i> New Room
-            </button>
-        </header>
-        <div class="flex-1 overflow-y-auto max-w-2xl w-full mx-auto p-4">
-            <div id="history-list" class="space-y-2.5"></div>
-        </div>
-    </div>
-
-        <!-- WHATSAPP-STYLE GALLERY / CAMERA QUICK PICKER SHEET -->
-    <div id="media-picker-sheet" class="hidden fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-end justify-center p-4" onclick="if(event.target===this) closeCameraOrGallery()">
-        <div class="bg-slate-900 border border-indigo-300/30 rounded-3xl p-5 w-full max-w-sm shadow-2xl space-y-4 text-white mb-2">
-            <div class="flex items-center justify-between">
-                <span class="font-bold text-sm text-indigo-100">Share Photo / Video</span>
-                <button type="button" onclick="closeCameraOrGallery()" class="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center">
-                    <i class="fa-solid fa-xmark text-sm"></i>
-                </button>
-            </div>
-            <div class="grid grid-cols-2 gap-3">
-                <button type="button" onclick="pickFromGallery()" class="py-4 rounded-2xl bg-indigo-600/30 hover:bg-indigo-600/50 border border-indigo-400/40 flex flex-col items-center gap-2 transition active:scale-95">
-                    <i class="fa-solid fa-images text-2xl text-sky-300"></i>
-                    <span class="text-xs font-semibold">Gallery</span>
-                </button>
-                <button type="button" onclick="pickFromCamera()" class="py-4 rounded-2xl bg-purple-600/30 hover:bg-purple-600/50 border border-purple-400/40 flex flex-col items-center gap-2 transition active:scale-95">
-                    <i class="fa-solid fa-camera text-2xl text-purple-300"></i>
-                    <span class="text-xs font-semibold">Camera</span>
-                </button>
-            </div>
-        </div>
-    </div>
-
-        <!-- SECRET PIN MODAL (Verified via Vercel Serverless Function /api/verify-pin) -->
-    <div id="pin-modal" class="hidden fixed inset-0 bg-slate-950/85 backdrop-blur-sm z-[70] flex items-center justify-center p-4" onclick="if(event.target===this) closePinModal()">
-        <div class="bg-slate-900 border border-indigo-300/30 rounded-3xl p-6 max-w-xs w-full text-center shadow-2xl space-y-4 text-white">
-            <div class="w-12 h-12 mx-auto rounded-2xl bg-indigo-500/20 border border-indigo-400/40 flex items-center justify-center text-indigo-300 text-xl">
-                <i class="fa-solid fa-lock"></i>
+        <div class="w-full max-w-sm text-center space-y-5 my-auto">
+            <div class="w-16 h-16 mx-auto bg-gradient-to-br from-emerald-400 to-emerald-700 text-white rounded-2xl flex items-center justify-center text-3xl shadow-xl">
+                <i class="fa-solid fa-bolt"></i>
             </div>
             <div>
-                <h3 class="font-bold text-lg text-indigo-100">Enter Secret PIN</h3>
-                <p class="text-[11px] text-indigo-200/70 mt-1">Required once on this device to create a room</p>
+                <h1 class="text-3xl font-extrabold tracking-tight">Zap</h1>
+                <div class="mt-2 inline-flex items-center gap-2 bg-white/10 px-3.5 py-1 rounded-full text-xs text-emerald-300 font-semibold">
+                    <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+                    <span id="my-device-label">Apex-King</span>
+                </div>
             </div>
-            <input id="secret-pin-input" type="password" inputmode="numeric" maxlength="20" placeholder="Enter PIN..."
-                onkeydown="if(event.key==='Enter'){ event.preventDefault(); submitRoomPin(); }"
-                class="w-full bg-slate-800 border border-indigo-300/30 rounded-xl px-4 py-3 text-center text-base tracking-widest text-white focus:outline-none focus:border-purple-400">
-            <p id="pin-error-msg" class="hidden text-xs text-rose-400 font-medium"></p>
-            <div class="flex gap-2">
-                <button type="button" onclick="closePinModal()" class="flex-1 py-2.5 bg-white/10 hover:bg-white/20 text-white font-semibold rounded-xl text-sm transition">Cancel</button>
-                <button type="button" id="pin-submit-btn" onclick="submitRoomPin()" class="flex-1 py-2.5 bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-white font-bold rounded-xl text-sm transition">Unlock</button>
+
+            <!-- Room Mode Selector for Creator -->
+            <div class="bg-slate-900/90 border border-slate-700/70 rounded-2xl p-3 text-left space-y-1.5">
+                <label class="text-[11px] font-semibold text-slate-400 ml-1">Room Type</label>
+                <select id="home-room-mode" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-500">
+                    <option value="1to1">1-to-1 Private Chat (Up to 1 GB files)</option>
+                    <option value="group">Group Room (Up to 10 people, 10 MB files)</option>
+                </select>
             </div>
+
+            <div class="space-y-2.5">
+                <button type="button" id="go-to-chatroom-btn" onclick="goToActiveChatroom()" class="hidden w-full py-3.5 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-2xl flex items-center justify-center gap-2 text-sm transition">
+                    <i class="fa-solid fa-arrow-right-to-bracket"></i> <span id="go-to-chatroom-label">Go to your chatroom</span>
+                </button>
+                <button type="button" onclick="startCreateRoom()" class="w-full py-3.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-2xl flex items-center justify-center gap-2.5 text-base shadow-lg transition">
+                    <i class="fa-solid fa-plus-circle"></i> Create New Room
+                </button>
+                <button type="button" onclick="startScanQR()" class="w-full py-3.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white font-semibold rounded-2xl flex items-center justify-center gap-2.5 text-base transition">
+                    <i class="fa-solid fa-qrcode text-emerald-400"></i> Scan QR
+                </button>
+            </div>
+        </div>
+        <div class="h-2"></div>
+    </div>
+
+    <!-- 2. CHAT SCREEN -->
+    <div id="chat-screen" class="shadow-2xl">
+        <header id="normal-header" class="plush-header text-white px-3.5 py-2.5 flex items-center justify-between z-20">
+            <div class="flex items-center gap-3 min-w-0 cursor-pointer" onclick="openProfileModal()">
+                <div class="w-9 h-9 rounded-full bg-slate-800 border border-emerald-400/50 flex items-center justify-center text-emerald-300 shrink-0 overflow-hidden">
+                    <img id="peer-avatar-img" src="" alt="" class="hidden w-full h-full object-cover">
+                    <i id="peer-avatar-icon" class="fa-solid fa-crown text-xs"></i>
+                </div>
+                <div class="min-w-0">
+                    <h2 id="peer-name-display" class="font-bold text-sm leading-tight truncate">Waiting...</h2>
+                    <div class="flex items-center gap-1.5 text-[11px] text-slate-300 mt-0.5">
+                        <span class="relative flex h-2 w-2 shrink-0"><span id="status-dot" class="status-ring relative inline-flex rounded-full h-2 w-2 bg-amber-400"></span></span>
+                        <span id="status-text" class="truncate font-medium">Connecting...</span>
+                        <button type="button" id="status-reconnect-btn" onclick="event.stopPropagation(); triggerFastReconnect();" class="hidden bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold px-2 py-0.5 rounded-full">Reconnect</button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="flex items-center gap-1.5 shrink-0">
+                <button type="button" id="header-refresh-btn" onclick="manualRefreshConnection()" title="Refresh" class="plush-btn w-9 h-9 rounded-full flex items-center justify-center transition"><i id="header-refresh-icon" class="fa-solid fa-arrows-rotate text-sm"></i></button>
+                <div class="relative">
+                    <button type="button" onclick="toggleCallMenu()" title="Call" class="plush-btn w-9 h-9 rounded-full flex items-center justify-center transition"><i class="fa-solid fa-phone text-sm"></i></button>
+                    <div id="call-menu" class="hidden absolute right-0 mt-2 w-40 bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl py-1 text-slate-100 z-30">
+                        <button type="button" onclick="startOutgoingCall('video')" class="w-full text-left px-4 py-2.5 text-sm hover:bg-white/10 flex items-center gap-2.5"><i class="fa-solid fa-video text-emerald-400"></i> Video Call</button>
+                        <button type="button" onclick="startOutgoingCall('audio')" class="w-full text-left px-4 py-2.5 text-sm hover:bg-white/10 flex items-center gap-2.5 border-t border-slate-700/60"><i class="fa-solid fa-phone text-emerald-400"></i> Audio Call</button>
+                    </div>
+                </div>
+                <button type="button" onclick="openQRModal()" title="Share / QR" class="plush-btn w-9 h-9 rounded-full flex items-center justify-center transition"><i class="fa-solid fa-qrcode text-sm"></i></button>
+                <div class="relative">
+                    <button type="button" onclick="toggleMenu()" class="plush-btn w-9 h-9 rounded-full flex items-center justify-center transition"><i class="fa-solid fa-ellipsis-vertical text-sm"></i></button>
+                    <div id="dropdown-menu" class="hidden absolute right-0 mt-2 w-48 bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl py-1.5 text-slate-100 z-30">
+                        <button type="button" onclick="openProfileModal()" class="w-full text-left px-4 py-2.5 text-sm hover:bg-white/10 flex items-center gap-2.5"><i class="fa-solid fa-user-pen text-emerald-400"></i> My Profile</button>
+                        <button type="button" onclick="openRoomSettingsModal()" class="w-full text-left px-4 py-2.5 text-sm hover:bg-white/10 flex items-center gap-2.5"><i class="fa-solid fa-sliders text-indigo-400"></i> Room Settings</button>
+                        <button type="button" onclick="openHistoryModal()" class="w-full text-left px-4 py-2.5 text-sm hover:bg-white/10 flex items-center gap-2.5"><i class="fa-solid fa-comments text-sky-400"></i> Chats &amp; Pinned</button>
+                        <button type="button" onclick="startNewConnection()" class="w-full text-left px-4 py-2.5 text-sm hover:bg-white/10 flex items-center gap-2.5"><i class="fa-solid fa-user-plus text-emerald-400"></i> New Room</button>
+                        <button type="button" id="menu-install-btn" onclick="installPWA()" class="hidden w-full text-left px-4 py-2.5 text-sm text-emerald-300 hover:bg-white/10 flex items-center gap-2.5"><i class="fa-solid fa-mobile-screen-button"></i> Install App</button>
+                        <button type="button" onclick="clearChatOnly()" class="w-full text-left px-4 py-2.5 text-sm text-amber-300 hover:bg-amber-500/15 flex items-center gap-2.5 border-t border-slate-700/70 mt-1"><i class="fa-solid fa-broom"></i> Clear Chat</button>
+                        <button type="button" onclick="deleteCurrentChat()" class="w-full text-left px-4 py-2.5 text-sm text-rose-400 hover:bg-rose-500/15 flex items-center gap-2.5"><i class="fa-solid fa-trash-can"></i> Delete Chat</button>
+                    </div>
+                </div>
+            </div>
+        </header>
+
+        <!-- Multi-Select Header -->
+        <header id="selection-header" class="hidden bg-slate-900 border-b border-slate-700 text-white px-3 py-2.5 flex items-center justify-between z-30">
+            <div class="flex items-center gap-3">
+                <button type="button" onclick="exitSelectionMode()" class="w-8 h-8 rounded-full hover:bg-white/10 flex items-center justify-center"><i class="fa-solid fa-arrow-left"></i></button>
+                <span id="selected-count" class="font-bold text-base">1</span>
+            </div>
+            <div id="quick-reactions" class="flex items-center gap-1 bg-white/10 px-2 py-1 rounded-full text-sm">
+                <button type="button" onclick="sendReaction('❤️')" class="px-1">❤️</button>
+                <button type="button" onclick="sendReaction('👍')" class="px-1">👍</button>
+                <button type="button" onclick="sendReaction('😂')" class="px-1">😂</button>
+                <button type="button" onclick="sendReaction('🙏')" class="px-1">🙏</button>
+            </div>
+            <div class="flex items-center gap-1">
+                <button type="button" id="sel-reply-btn" onclick="replySelected()" class="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center"><i class="fa-solid fa-reply text-sm"></i></button>
+                <button type="button" id="sel-copy-btn" onclick="copySelectedItems()" class="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center text-amber-300"><i class="fa-regular fa-copy text-base"></i></button>
+                <button type="button" id="sel-download-btn" onclick="downloadSelectedMedia()" class="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center"><i class="fa-solid fa-download text-sm"></i></button>
+                <button type="button" onclick="deleteSelectedItems()" class="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center text-rose-400"><i class="fa-solid fa-trash text-sm"></i></button>
+            </div>
+        </header>
+
+        <main id="messages-container" class="overflow-y-auto overscroll-contain p-3 space-y-2 chat-bg min-h-0"></main>
+
+        <div class="plush-dock z-20">
+            <div id="attachment-tray" class="hidden bg-slate-900 text-white px-3 py-2 border-b border-slate-700/70">
+                <div class="flex items-center justify-between mb-1.5">
+                    <span id="attachment-count-label" class="text-[11px] font-semibold text-emerald-300">0 attached</span>
+                    <button type="button" onclick="clearPendingAttachments()" class="text-[11px] text-slate-400 hover:text-rose-400">Clear all</button>
+                </div>
+                <div id="attachment-preview-strip" class="flex items-center gap-2 overflow-x-auto pb-1"></div>
+            </div>
+            <div id="reply-bar" class="hidden bg-slate-800 px-3 py-1.5 border-b border-slate-700 flex items-center justify-between gap-2 text-white">
+                <div class="border-l-2 border-emerald-400 pl-2.5 min-w-0 flex-1">
+                    <div id="reply-sender" class="text-[11px] font-bold text-emerald-400"></div>
+                    <div id="reply-preview" class="text-xs text-slate-300 truncate"></div>
+                </div>
+                <button type="button" onclick="cancelReply()" class="p-1 text-slate-400 hover:text-white"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <div id="transfer-bar" class="hidden bg-slate-950 text-white px-4 py-1.5 border-b border-slate-800">
+                <div class="flex justify-between text-xs mb-1"><span id="transfer-filename" class="truncate max-w-[210px] text-emerald-300">Sending...</span><span id="transfer-percent" class="font-bold text-amber-300">0%</span></div>
+                <div class="w-full bg-slate-800 rounded-full h-1.5 overflow-hidden"><div id="transfer-progress" class="bg-emerald-500 h-1.5 rounded-full transition-all" style="width:0%"></div></div>
+            </div>
+            <footer class="px-2 py-2 flex items-end gap-1.5">
+                <input type="file" id="camera-input" accept="image/*" capture="environment" class="hidden" onchange="handleFileSelect(event)">
+                <input type="file" id="gallery-input" accept="image/*,video/*" multiple class="hidden" onchange="handleFileSelect(event)">
+                <input type="file" id="file-input" accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip,.rar,.7z,.apk,.mp3,.wav,.m4a,.json,.html,.css,.js,application/*,text/*,audio/*" multiple class="hidden" onchange="handleFileSelect(event)">
+                <button type="button" onclick="document.getElementById('file-input').click()" title="Files" class="plush-btn w-9 h-9 rounded-full flex items-center justify-center shrink-0"><i class="fa-solid fa-paperclip text-base"></i></button>
+                <button type="button" onclick="openCameraOrGallery()" title="Gallery / Camera" class="plush-btn w-9 h-9 rounded-full flex items-center justify-center shrink-0"><i class="fa-solid fa-camera text-base"></i></button>
+                <div class="plush-input-pill flex-1 min-w-0 rounded-full px-3.5 py-1.5 flex items-center gap-1.5">
+                    <textarea id="msg-input" rows="1" placeholder="Message or paste image..." autocomplete="off" oninput="handleInputTyping(this)" onkeydown="if(event.key==='Enter' && !event.shiftKey){ event.preventDefault(); sendText(); }" class="flex-1 min-w-0 bg-transparent text-[15px] text-white placeholder-slate-400 focus:outline-none resize-none max-h-24 py-1 leading-snug"></textarea>
+                    <button type="button" id="mic-btn" onclick="toggleSpeechToText()" class="w-8 h-8 rounded-full text-slate-400 hover:text-white flex items-center justify-center shrink-0"><i id="mic-icon" class="fa-solid fa-microphone text-base"></i></button>
+                </div>
+                <button type="button" onclick="sendText()" class="w-10 h-10 bg-emerald-600 hover:bg-emerald-500 text-white rounded-full flex items-center justify-center shrink-0 shadow transition active:scale-90"><i class="fa-solid fa-paper-plane text-sm"></i></button>
+            </footer>
         </div>
     </div>
 
-    <!-- QR CODE DIALOG -->
-    <div id="qr-dialog" onclick="if(event.target===this) closeQRModal()">
-        <div class="bg-white rounded-3xl p-6 max-w-xs w-full text-center shadow-2xl space-y-4">
-            <h3 class="font-bold text-slate-800 text-lg">Scan QR</h3>
-            <div id="qrcode-container" class="bg-white border-2 border-slate-100 rounded-2xl p-3"></div>
-            <button type="button" onclick="copyRoomShareUrl()" class="w-full py-2.5 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white font-semibold rounded-xl text-sm transition flex items-center justify-center gap-2 shadow">
-                <i class="fa-solid fa-link"></i> Copy Room Link
-            </button>
-            <button type="button" onclick="closeQRModal()" class="w-full py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-semibold rounded-xl text-sm transition">
-                Close
-            </button>
+    <!-- 3. ANONYMOUS ONE-TIME FILE DROP PAGE (/drop/:hostId) -->
+    <div id="drop-page" class="hidden fixed inset-0 bg-[#0b1120] z-50 flex items-center justify-center p-5 text-white">
+        <div class="bg-slate-900 border border-slate-700 rounded-3xl p-6 max-w-sm w-full space-y-4 shadow-2xl text-center">
+            <div class="w-12 h-12 mx-auto rounded-2xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center text-xl"><i class="fa-solid fa-cloud-arrow-up"></i></div>
+            <div>
+                <h2 class="font-bold text-lg">Secure File Drop</h2>
+                <p id="drop-max-label" class="text-xs text-slate-400 mt-1">One-time upload</p>
+                <p id="drop-timer-label" class="text-xs font-mono text-amber-400 mt-1"></p>
+            </div>
+            <input id="drop-sender-name" type="text" placeholder="Your name (optional)" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none">
+            <input id="drop-file-input" type="file" class="w-full text-xs text-slate-300 file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:bg-emerald-600 file:text-white file:font-semibold">
+            <input id="drop-note-input" type="text" placeholder="Add a note (optional)" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none">
+            <p id="drop-status-text" class="text-xs text-emerald-300 font-medium">Initializing...</p>
+            <button type="button" id="drop-send-btn" disabled onclick="submitDropFile()" class="w-full py-3 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-bold rounded-xl text-sm transition">Send File Securely</button>
         </div>
     </div>
 
-    <script src="storage.js?v=23"></script>
-    <script src="webrtc.js?v=23"></script>
-    <script src="media.js?v=23"></script>
-    <script src="app.js?v=23"></script>
+</div>
+
+<!-- ROOM SETTINGS MODAL (1-to-1 / Group + One-Time Drop Link) -->
+<div id="room-settings-modal" class="hidden fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-4" onclick="if(event.target===this) closeRoomSettingsModal()">
+    <div class="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-4 text-white shadow-2xl">
+        <div class="flex items-center justify-between">
+            <h3 class="font-bold text-base flex items-center gap-2"><i class="fa-solid fa-sliders text-indigo-400"></i> Room Settings</h3>
+            <button type="button" onclick="closeRoomSettingsModal()" class="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center"><i class="fa-solid fa-xmark text-sm"></i></button>
+        </div>
+        <div class="space-y-1.5">
+            <label class="text-xs font-semibold text-slate-400">Room Mode</label>
+            <select id="settings-room-mode" onchange="saveRoomModeSetting()" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white">
+                <option value="1to1">1-to-1 Private (Max 1 GB files)</option>
+                <option value="group">Group Room (Max 10 people, 10 MB files)</option>
+            </select>
+        </div>
+        <div class="border-t border-slate-700/70 pt-3 space-y-2.5">
+            <h4 class="text-xs font-bold text-emerald-400 uppercase tracking-wide">One-Time File Drop Link</h4>
+            <div class="grid grid-cols-2 gap-2">
+                <select id="drop-expiry-select" class="bg-slate-800 border border-slate-700 rounded-xl px-2.5 py-2 text-xs text-white">
+                    <option value="10">Expires: 10 min</option>
+                    <option value="30" selected>Expires: 30 min</option>
+                    <option value="60">Expires: 1 hour</option>
+                </select>
+                <select id="drop-size-select" class="bg-slate-800 border border-slate-700 rounded-xl px-2.5 py-2 text-xs text-white">
+                    <option value="5">Max 5 MB</option>
+                    <option value="10" selected>Max 10 MB</option>
+                    <option value="25">Max 25 MB</option>
+                </select>
+            </div>
+            <button type="button" onclick="generateOneTimeDropLink()" class="w-full py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold rounded-xl text-xs transition">Generate One-Time Drop Link</button>
+            <div id="drop-link-result" class="hidden flex gap-1.5">
+                <input id="drop-link-input" readonly class="flex-1 bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-[11px] text-emerald-300">
+                <button type="button" onclick="copyDropLinkInput()" class="px-3 py-1.5 bg-emerald-600 rounded-lg text-xs font-bold">Copy</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- CHATS & PINNED FULL-PAGE VIEW -->
+<div id="history-modal" class="hidden fixed inset-0 bg-[#0b1120] z-50 flex flex-col text-white">
+    <header class="bg-slate-900 border-b border-slate-700/60 px-4 py-3 flex items-center justify-between max-w-2xl w-full mx-auto">
+        <div class="flex items-center gap-3">
+            <button type="button" onclick="closeHistoryModal()" class="w-9 h-9 rounded-full bg-white/10 flex items-center justify-center"><i class="fa-solid fa-arrow-left text-sm"></i></button>
+            <div><h3 class="font-bold text-base">Chats &amp; Pinned</h3><p class="text-[11px] text-slate-400">Tap any chat to open</p></div>
+        </div>
+        <button type="button" onclick="closeHistoryModal(); startNewConnection();" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold flex items-center gap-1.5"><i class="fa-solid fa-plus"></i> New Room</button>
+    </header>
+    <div class="flex-1 overflow-y-auto max-w-2xl w-full mx-auto p-4"><div id="history-list" class="space-y-2.5"></div></div>
+</div>
+
+<!-- MY PROFILE MODAL -->
+<div id="profile-modal" class="hidden fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-4" onclick="if(event.target===this) closeProfileModal()">
+    <div class="bg-slate-900 border border-slate-700 rounded-3xl p-6 max-w-xs w-full text-center space-y-4 text-white shadow-2xl">
+        <h3 class="font-bold text-lg">My Profile</h3>
+        <div class="relative w-20 h-20 mx-auto">
+            <div class="w-20 h-20 rounded-full overflow-hidden bg-slate-800 border border-emerald-400/50 flex items-center justify-center text-2xl text-emerald-300">
+                <img id="my-profile-dp-preview" src="" class="hidden w-full h-full object-cover">
+                <i id="my-profile-dp-icon" class="fa-solid fa-crown"></i>
+            </div>
+            <input type="file" id="dp-file-input" accept="image/*" class="hidden" onchange="handleMyDPSelect(event)">
+            <button type="button" onclick="document.getElementById('dp-file-input').click()" class="absolute bottom-0 right-0 w-7 h-7 rounded-full bg-emerald-600 flex items-center justify-center text-xs"><i class="fa-solid fa-camera"></i></button>
+        </div>
+        <button type="button" onclick="removeMyDP()" class="text-[11px] text-rose-300 underline">Remove DP</button>
+        <input id="my-profile-name-input" type="text" maxlength="24" placeholder="Display Name" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none">
+        <div class="flex gap-2">
+            <button type="button" onclick="closeProfileModal()" class="flex-1 py-2.5 bg-white/10 rounded-xl text-sm font-semibold">Cancel</button>
+            <button type="button" onclick="saveMyProfile()" class="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-500 rounded-xl text-sm font-bold">Save</button>
+        </div>
+    </div>
+</div>
+
+<!-- GALLERY / CAMERA QUICK SHEET -->
+<div id="media-picker-sheet" class="hidden fixed inset-0 bg-black/60 z-50 flex items-end justify-center p-4" onclick="if(event.target===this) closeCameraOrGallery()">
+    <div class="bg-slate-900 border border-slate-700 rounded-3xl p-5 w-full max-w-sm space-y-3 text-white mb-2">
+        <div class="grid grid-cols-2 gap-3">
+            <button type="button" onclick="pickFromGallery()" class="py-4 rounded-2xl bg-slate-800 hover:bg-slate-700 border border-slate-700 flex flex-col items-center gap-2"><i class="fa-solid fa-images text-2xl text-sky-400"></i><span class="text-xs font-semibold">Gallery</span></button>
+            <button type="button" onclick="pickFromCamera()" class="py-4 rounded-2xl bg-slate-800 hover:bg-slate-700 border border-slate-700 flex flex-col items-center gap-2"><i class="fa-solid fa-camera text-2xl text-emerald-400"></i><span class="text-xs font-semibold">Camera</span></button>
+        </div>
+    </div>
+</div>
+
+<!-- SECRET PIN MODAL (Room Creator Only) -->
+<div id="pin-modal" class="hidden fixed inset-0 bg-slate-950/85 backdrop-blur-sm z-[70] flex items-center justify-center p-4" onclick="if(event.target===this) closePinModal()">
+    <div class="bg-slate-900 border border-slate-700 rounded-3xl p-6 max-w-xs w-full text-center space-y-4 text-white shadow-2xl">
+        <div class="w-12 h-12 mx-auto rounded-2xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center text-xl"><i class="fa-solid fa-lock"></i></div>
+        <div><h3 class="font-bold text-lg">Enter Secret PIN</h3><p class="text-[11px] text-slate-400 mt-1">Required once on this device to create a room</p></div>
+        <input id="secret-pin-input" type="password" inputmode="numeric" maxlength="20" placeholder="Enter PIN..." onkeydown="if(event.key==='Enter'){ event.preventDefault(); submitRoomPin(); }" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-3 text-center tracking-widest text-white focus:outline-none">
+        <p id="pin-error-msg" class="hidden text-xs text-rose-400 font-medium"></p>
+        <div class="flex gap-2">
+            <button type="button" onclick="closePinModal()" class="flex-1 py-2.5 bg-white/10 rounded-xl text-sm font-semibold">Cancel</button>
+            <button type="button" id="pin-submit-btn" onclick="submitRoomPin()" class="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-500 rounded-xl text-sm font-bold">Unlock</button>
+        </div>
+    </div>
+</div>
+
+<!-- CALL OVERLAY -->
+<div id="call-modal" class="hidden fixed inset-0 bg-slate-950 z-50 flex flex-col justify-between text-white">
+    <video id="remote-video" autoplay playsinline class="hidden absolute inset-0 w-full h-full object-cover bg-black"></video>
+    <video id="local-video" autoplay playsinline muted class="hidden absolute top-20 right-4 w-28 h-40 rounded-2xl object-cover bg-slate-900 border-2 border-white/25 z-20"></video>
+    <div class="relative z-10 pt-12 pb-6 px-6 text-center bg-gradient-to-b from-black/75 to-transparent">
+        <div id="call-avatar-wrap" class="w-24 h-24 rounded-full bg-slate-800 border-2 border-emerald-400/60 mx-auto mb-3 flex items-center justify-center text-3xl text-emerald-300"><i class="fa-solid fa-crown"></i></div>
+        <h3 id="call-peer-name" class="text-2xl font-bold">Partner</h3>
+        <p id="call-status-label" class="text-sm text-emerald-400 mt-1">Calling...</p>
+        <p id="call-timer-label" class="hidden text-sm font-mono text-white/90 mt-1">00:00</p>
+    </div>
+    <div class="relative z-10 pb-10 pt-6 px-6 bg-gradient-to-t from-black/85 to-transparent">
+        <div id="incoming-call-controls" class="hidden flex items-center justify-center gap-12">
+            <button type="button" onclick="rejectIncomingCall()" class="w-16 h-16 rounded-full bg-rose-600 text-white text-2xl flex items-center justify-center"><i class="fa-solid fa-phone-slash"></i></button>
+            <button type="button" onclick="acceptIncomingCall()" class="w-16 h-16 rounded-full bg-emerald-500 text-white text-2xl flex items-center justify-center animate-bounce"><i id="incoming-accept-icon" class="fa-solid fa-phone"></i></button>
+        </div>
+        <div id="active-call-controls" class="flex items-center justify-center gap-5">
+            <button type="button" id="btn-toggle-mic" onclick="toggleCallMic()" class="w-14 h-14 rounded-full bg-white/15 flex items-center justify-center"><i id="icon-call-mic" class="fa-solid fa-microphone"></i></button>
+            <button type="button" id="btn-toggle-cam" onclick="toggleCallCam()" class="w-14 h-14 rounded-full bg-white/15 flex items-center justify-center"><i id="icon-call-cam" class="fa-solid fa-video"></i></button>
+            <button type="button" id="btn-switch-cam" onclick="switchCallCamera()" class="w-14 h-14 rounded-full bg-white/15 flex items-center justify-center"><i class="fa-solid fa-camera-rotate"></i></button>
+            <button type="button" onclick="endActiveCall(true)" class="w-16 h-16 rounded-full bg-rose-600 text-xl flex items-center justify-center"><i class="fa-solid fa-phone-slash"></i></button>
+        </div>
+    </div>
+</div>
+
+<!-- ALBUM, LIGHTBOX, CONTEXT MENU, QR, SCANNER, TOAST -->
+<div id="album-modal" class="hidden fixed inset-0 bg-slate-950/95 z-40 flex flex-col text-white">
+    <div class="px-4 py-3 flex items-center justify-between bg-slate-900 border-b border-slate-800">
+        <div class="flex items-center gap-3"><button type="button" onclick="closeAlbumModal()" class="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center"><i class="fa-solid fa-arrow-left"></i></button><div><div id="album-modal-title" class="font-bold text-sm">Photos</div><div id="album-modal-sub" class="text-[11px] text-slate-400"></div></div></div>
+        <div class="flex gap-2"><button type="button" onclick="copyCurrentAlbumSeparately()" class="px-3 py-1.5 rounded-full bg-white/10 text-xs font-semibold text-amber-300">Copy All</button><button type="button" onclick="downloadCurrentAlbum()" class="px-3 py-1.5 rounded-full bg-emerald-600 text-xs font-semibold">Save All</button></div>
+    </div>
+    <div id="album-grid-list" class="flex-1 overflow-y-auto p-3 grid grid-cols-2 sm:grid-cols-3 gap-2.5 content-start"></div>
+</div>
+
+<div id="lightbox-modal" class="hidden fixed inset-0 bg-black/95 z-50 flex flex-col text-white">
+    <div class="px-4 py-3 flex items-center justify-between bg-black/60 border-b border-white/10">
+        <div class="flex items-center gap-2"><span id="lb-counter" class="hidden text-xs font-bold text-emerald-400"></span><span id="lb-meta" class="text-xs text-slate-300"></span></div>
+        <div class="flex gap-2"><button type="button" id="lb-copy-btn" onclick="copyLightboxImage()" class="px-3 py-1.5 rounded-full bg-white/10 text-xs font-semibold">Copy</button><a id="lb-download-btn" href="#" download class="w-9 h-9 rounded-full bg-emerald-600 flex items-center justify-center"><i class="fa-solid fa-download text-sm"></i></a><button type="button" onclick="closeLightbox()" class="w-9 h-9 rounded-full bg-white/10 flex items-center justify-center"><i class="fa-solid fa-xmark"></i></button></div>
+    </div>
+    <div id="lb-stage" class="relative flex-1 flex items-center justify-center p-3 overflow-hidden" onclick="if(event.target===this) closeLightbox()"></div>
+</div>
+
+<div id="context-menu" class="hidden fixed bg-slate-900 border border-slate-700 rounded-xl shadow-2xl py-1.5 w-40 text-slate-100 text-sm z-50">
+    <button type="button" onclick="ctxAction('select')" class="w-full text-left px-3.5 py-2 hover:bg-white/10">Select</button>
+    <button type="button" id="ctx-copy-btn" onclick="ctxAction('copy')" class="w-full text-left px-3.5 py-2 hover:bg-white/10">Copy</button>
+    <button type="button" id="ctx-download-btn" onclick="ctxAction('download')" class="w-full text-left px-3.5 py-2 hover:bg-white/10">Download</button>
+    <button type="button" onclick="ctxAction('reply')" class="w-full text-left px-3.5 py-2 hover:bg-white/10">Reply</button>
+    <button type="button" onclick="ctxAction('delete')" class="w-full text-left px-3.5 py-2 hover:bg-rose-500/20 text-rose-400 border-t border-slate-700">Delete</button>
+</div>
+
+<div id="scanner-modal">
+    <div class="p-4 flex justify-between items-center text-white bg-slate-900 border-b border-slate-800"><span class="font-semibold text-sm">Scan QR</span><button type="button" onclick="stopScanQR()" class="w-9 h-9 rounded-full bg-white/10 flex items-center justify-center"><i class="fa-solid fa-xmark"></i></button></div>
+    <div class="flex-1 flex flex-col items-center justify-center bg-black p-4"><div id="qr-reader" class="w-full max-w-sm rounded-2xl overflow-hidden"></div><p id="scanner-status" class="text-xs text-slate-400 mt-4"></p></div>
+</div>
+
+<div id="qr-dialog" onclick="if(event.target===this) closeQRModal()">
+    <div class="bg-white rounded-3xl p-6 max-w-xs w-full text-center shadow-2xl space-y-3">
+        <h3 class="font-bold text-slate-800 text-lg">Scan or Share Room</h3>
+        <div id="qrcode-container" class="bg-white border-2 border-slate-100 rounded-2xl p-2"></div>
+        <div class="flex gap-2">
+            <button type="button" onclick="copyRoomShareUrl()" class="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-xl text-xs flex items-center justify-center gap-1.5"><i class="fa-solid fa-link"></i> Copy Link</button>
+            <button type="button" onclick="shareRoomShareUrl()" class="flex-1 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold rounded-xl text-xs flex items-center justify-center gap-1.5"><i class="fa-solid fa-share-nodes"></i> Share</button>
+        </div>
+        <button type="button" onclick="closeQRModal()" class="w-full py-2.5 bg-slate-900 text-white font-semibold rounded-xl text-sm">Close</button>
+    </div>
+</div>
+
+<div id="toast" class="hidden fixed top-16 left-1/2 -translate-x-1/2 bg-slate-900/95 text-white text-xs font-medium px-4 py-2 rounded-full shadow-xl border border-slate-700 z-[80]"></div>
+
+<script src="/storage.js?v=24"></script>
+<script src="/webrtc.js?v=24"></script>
+<script src="/media.js?v=24"></script>
+<script src="/app.js?v=24"></script>
 </body>
 </html>
