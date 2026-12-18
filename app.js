@@ -926,10 +926,28 @@ function showChatScreen() {
     syncAppHeight();
 }
 
-function setStatus(text, color) {
-    document.getElementById('status-text').innerText = text;
+function setStatus(text, color, showReconnectBtn = false) {
+    const textEl = document.getElementById('status-text');
     const dot = document.getElementById('status-dot');
-    dot.className = `status-ring relative inline-flex rounded-full h-2 w-2 ${color === 'green' ? 'bg-emerald-400' : 'bg-amber-400'}`;
+    const btn = document.getElementById('status-reconnect-btn');
+    if (textEl) textEl.innerText = text;
+    if (dot) {
+        if (color === 'green') {
+            dot.className = 'status-ring relative inline-flex rounded-full h-2 w-2 bg-emerald-400';
+        } else if (color === 'red' || showReconnectBtn) {
+            dot.className = 'relative inline-flex rounded-full h-2 w-2 bg-rose-400';
+        } else {
+            dot.className = 'status-ring relative inline-flex rounded-full h-2 w-2 bg-amber-400';
+        }
+    }
+    if (btn) {
+        if (showReconnectBtn) {
+            btn.classList.remove('hidden');
+            if (textEl) textEl.innerText = '';
+        } else {
+            btn.classList.add('hidden');
+        }
+    }
 }
 
 function toggleMenu() {
@@ -1144,7 +1162,7 @@ function openHistoryModal() {
             const row = document.createElement('div');
             row.className = `flex items-center justify-between gap-2.5 p-2.5 rounded-2xl border ${isActive ? 'bg-indigo-500/20 border-indigo-400/50' : 'bg-white/5 border-white/10'}`;
             row.innerHTML = `
-                <div class="flex items-center gap-2.5 min-w-0 flex-1">
+                <div onclick="switchToHistoryDevice('${item.peerId}', '${escapeHTML(item.name)}')" class="flex items-center gap-2.5 min-w-0 flex-1 cursor-pointer hover:opacity-85 transition" title="Open chat">
                     <div class="w-10 h-10 rounded-full overflow-hidden bg-slate-800 flex items-center justify-center text-amber-300 shrink-0 border border-white/20">
                         ${item.avatar ? `<img src="${item.avatar}" class="w-full h-full object-cover">` : '<i class="fa-solid fa-mobile-screen text-sm"></i>'}
                     </div>
@@ -1196,6 +1214,7 @@ async function switchToHistoryDevice(peerId, name) {
 }
 
 function removeHistoryDevice(peerId) {
+    if (!confirm("Remove this device from your connection list?")) return;
     const updated = getConnectionHistory().filter(i => i.peerId !== peerId);
     localStorage.setItem('zap_conn_history', JSON.stringify(updated));
     openHistoryModal();

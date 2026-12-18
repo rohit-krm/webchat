@@ -13,6 +13,9 @@ let pendingAttempt = null;
 let isPartnerOnline = false;
 let isSendingQueue = false;
 let lastPongReceived = 0;
+let dialStartedAt = 0;
+let connectTimedOut = false;
+const CONNECT_TIMEOUT_MS = 90 * 1000; // Stop auto-trying after 90 seconds
 
 let incomingTransfer = null;
 let incomingChunks = [];
@@ -131,9 +134,9 @@ function bootPeerNetwork(showQRIfUnpaired, useEphemeralAlias = false) {
             return;
         }
         if (err.type === 'peer-unavailable') {
-            if (!conn || !conn.open) {
+            if (!connectTimedOut && (!conn || !conn.open)) {
                 isPartnerOnline = false;
-                setStatus('Waiting for partner...', 'yellow');
+                setStatus('Waiting for partner...', 'yellow', false);
             }
             return;
         }
@@ -143,14 +146,55 @@ function bootPeerNetwork(showQRIfUnpaired, useEphemeralAlias = false) {
     });
 }
 
+function stopDialingForTimeout() {
+    if (reconnectLoop) {
+        clearInterval(reconnectLoop);
+        reconnectLoop = null;
+    }
+    clearFastDialTimers();
+    if (pendingAttempt && !pendingAttempt.open) {
+        try { pendingAttempt.close(); } catch (e) {}
+        pendingAttempt = null;
+    }
+    connectTimedOut = true;
+    isPartnerOnline = false;
+    setStatus('Offline', 'red', true);
+}
+
+function triggerFastReconnect() {
+    connectTimedOut = false;
+    dialStartedAt = Date.now();
+    setStatus('Connecting...', 'yellow', false);
+    if (!peer || peer.destroyed || !peer.open) {
+        bootPeerNetwork(false, false);
+        return;
+    }
+    if (peer.disconnected) {
+        try { peer.reconnect(); } catch (e) { bootPeerNetwork(false, false); return; }
+    }
+    startBidirectionalDialer();
+}
+
 function startBidirectionalDialer() {
     if (reconnectLoop) clearInterval(reconnectLoop);
     clearFastDialTimers();
+    dialStartedAt = Date.now();
+    connectTimedOut = false;
 
     const tryDial = () => {
         const partnerId = localStorage.getItem('zap_partner_id');
         if (!partnerId || !peer || peer.destroyed || !peer.open) return;
-        if (conn && conn.open && isIceHealthy(conn)) return;
+        if (conn && conn.open && isIceHealthy(conn)) {
+            if (reconnectLoop) { clearInterval(reconnectLoop); reconnectLoop = null; }
+            clearFastDialTimers();
+            return;
+        }
+
+        // Stop trying after 90 seconds so it doesn't keep jumping forever
+        if (Date.now() - dialStartedAt > CONNECT_TIMEOUT_MS) {
+            stopDialingForTimeout();
+            return;
+        }
 
         // Avoid killing a brand-new attempt that is still in the middle of ICE handshake (< 1.5s old)
         if (pendingAttempt && !pendingAttempt.open && (Date.now() - (pendingAttempt._startedAt || 0) < 1400)) {
@@ -206,6 +250,7 @@ function startConnectionWatchdog() {
 
     watchdogLoop = setInterval(() => {
         if (localStorage.getItem('zap_paired') !== 'true') return;
+        if (connectTimedOut) return;
 
         if (!peer || peer.destroyed || !peer.open) {
             if (!rebootTimer) bootPeerNetwork(false, false);
@@ -238,9 +283,11 @@ function startConnectionWatchdog() {
 function setupConnectionHandlers() {
     const activate = async () => {
         isPartnerOnline = true;
+        connectTimedOut = false;
         lastPongReceived = Date.now();
+        if (reconnectLoop) { clearInterval(reconnectLoop); reconnectLoop = null; }
         clearFastDialTimers();
-        setStatus('Connected', 'green');
+        setStatus('Connected', 'green', false);
         closeQRModal();
 
         // Store permanent base partner ID (strip ephemeral suffix if any)

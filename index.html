@@ -202,6 +202,9 @@
                                 <span id="status-dot" class="status-ring relative inline-flex rounded-full h-2 w-2 bg-amber-400"></span>
                             </span>
                             <span id="status-text" class="truncate font-medium">Connecting...</span>
+                            <button type="button" id="status-reconnect-btn" onclick="event.stopPropagation(); triggerFastReconnect();" class="hidden bg-indigo-500/80 hover:bg-indigo-400 text-white text-[10px] font-bold px-2 py-0.5 rounded-full shadow transition active:scale-95">
+                                Reconnect
+                            </button>
                         </div>
                     </div>
                 </div>
@@ -585,9 +588,9 @@
         </div>
     </div>
 
-    <script src="storage.js?v=19"></script>
-    <script src="webrtc.js?v=19"></script>
-    <script src="media.js?v=19"></script>
-    <script src="app.js?v=19"></script>
+    <script src="storage.js?v=20"></script>
+    <script src="webrtc.js?v=20"></script>
+    <script src="media.js?v=20"></script>
+    <script src="app.js?v=20"></script>
 </body>
 </html>
